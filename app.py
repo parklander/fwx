@@ -32,6 +32,7 @@ import report_pdf
 import rdps
 import wxpoint
 import obs as obs_mod
+import stations as crew_mod
 import report as report_mod
 import health as health_mod
 import usage as usage_mod
@@ -81,6 +82,19 @@ def _fire_push(area, hotspots):
 fire_data = fires.Fires(AOI_FILE, DATA, on_new=_fire_push)
 usage_log = usage_mod.Usage(DATA)
 obs_data = obs_mod.Obs()  # current station observations: ECCC (Canada) and Manitoba's fire weather network
+DATA.mkdir(parents=True, exist_ok=True)
+
+
+def _new_station_notice(group, s, gateway):
+    from urllib.parse import quote
+    pusher.notify_admin(f"New station waiting: {s['sid']}",
+                        f"{group} · heard by {gateway} at {s['lat']:.4f}, {s['lon']:.4f}. Tap to approve or ignore it.",
+                        url=f"/admin/stations#s={quote(s['id'])}")
+
+
+# crew/field stations posted by gateways (T-Deck etc.); approved ones join the observations layer
+crew = crew_mod.CrewStations(DATA / "crew.db", on_new_station=_new_station_notice)
+obs_data.crew = crew
 ADMIN_TOKEN = os.environ.get("FW_ADMIN_TOKEN", "")  # turns on /admin; unset = no admin page
 
 health = health_mod.Health(DATA, notify=lambda title, body: pusher.notify_admin(title, body))
@@ -453,8 +467,8 @@ def observations(bbox: str | None = Query(None, pattern=r"^-?[\d.]+,-?[\d.]+,-?[
 
 @app.get("/api/obs/history/{sid}")
 def observation_history(sid: str):
-    """The last 24 h of hourly readings for a Manitoba station (ECCC readings aren't kept)."""
-    if not re.fullmatch(r"[a-z]+:[\w-]{1,40}", sid):
+    """The last 24 h of readings for a Manitoba or crew station (ECCC readings aren't kept)."""
+    if not re.fullmatch(r"[a-z]+:[\w.:-]{1,90}", sid):
         raise HTTPException(404)
     return {"id": sid, "rows": obs_data.history(sid)}
 
@@ -593,6 +607,60 @@ async def admin_report_publish(x_admin_token: str = Header("")):
     _admin(x_admin_token)
     day, _, status = await run_in_threadpool(weekly.make)
     return {"day": day, "status": status}
+
+
+# ---- crew stations: gateway ingest (key per gateway) and their admin ---------------------------------------
+
+@app.post("/api/ingest")
+async def ingest(request: Request, authorization: str = Header("")):
+    """Readings from a field gateway. See stations.py for the format; the gateway's key goes in
+    'Authorization: Bearer <key>'. Answers per reading: accepted, duplicate, out_of_range, too_old, ..."""
+    raw = await request.body()
+    if len(raw) > 512_000:
+        raise HTTPException(413, "body over 512 kB; send smaller batches")
+    try:
+        gw = await run_in_threadpool(crew.gateway_for, authorization)  # check the key before reading the body
+        body = json.loads(raw or b"{}")
+        return await run_in_threadpool(crew.ingest, authorization, body, _ip(request))
+    except crew_mod.Refused as e:
+        raise HTTPException(e.status, str(e), headers={"WWW-Authenticate": "Bearer"} if e.status == 401 else None)
+    except ValueError:
+        raise HTTPException(400, "body must be JSON")
+
+
+@app.get("/api/admin/crew")
+def admin_crew(x_admin_token: str = Header("")):
+    _admin(x_admin_token)
+    return crew.admin_view()
+
+
+@app.post("/api/admin/crew/{action}")
+def admin_crew_action(action: str, b: dict = Body(...), x_admin_token: str = Header("")):
+    _admin(x_admin_token)
+    try:
+        if action == "group":
+            return crew.add_group(b.get("name"))
+        if action == "group-set":
+            crew.set_group(b["id"], private=b.get("private"), name=b.get("name"))
+        elif action == "gateway":
+            return crew.add_gateway(b.get("group"), b.get("label"))
+        elif action == "revoke":
+            crew.revoke_gateway(b.get("id"))
+        elif action == "station":
+            crew.set_station(b["id"], status=b.get("status"), name=b.get("name"), private=b.get("private"))
+        else:
+            raise HTTPException(404)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.get("/admin/stations")
+def admin_stations_page():
+    if not ADMIN_TOKEN:
+        raise HTTPException(404)
+    return FileResponse(ROOT / "static" / "stations.html", media_type="text/html",
+                        headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
 
 @app.get("/admin")

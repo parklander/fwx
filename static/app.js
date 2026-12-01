@@ -1117,17 +1117,18 @@
   };
   const obsVal = (v, unit = "", d = 0) => (v == null ? "–" : `${d ? v.toFixed(d) : Math.round(v)}${unit}`);
   function obsPopup(s) {
-    const net = s.src === "MB" ? `Manitoba fire weather network · ${escF(s.owner)}${s.zone && s.zone !== "na" ? ` · ${escF(s.zone)} zone` : ""}` : `ECCC · ${escF(s.owner)}`;
+    const net = s.src === "MB" ? `Manitoba fire weather network · ${escF(s.owner)}${s.zone && s.zone !== "na" ? ` · ${escF(s.zone)} zone` : ""}`
+      : s.src === "CREW" ? `Crew station · ${escF(s.owner)} · <i>provisional, not quality-controlled</i>` : `ECCC · ${escF(s.owner)}`;
     return `<div class="obs-pop"><b>${escF(s.name)}</b><div class="sub">${net}</div>
       <div class="sub">Observed ${escF(obsWhen(s.t))}</div>
       <table><tr><td>Temperature</td><td><b>${obsVal(s.temp, " °C", 1)}</b></td></tr>
       <tr><td>Humidity</td><td><b>${obsVal(s.rh, "%")}</b></td></tr>
       <tr><td>Wind</td><td><b>${s.wd != null ? OBS_COMPASS[Math.round(s.wd / 22.5) % 16] + " " : ""}${obsVal(s.ws, " km/h")}</b>${s.gust != null ? `, gusts ${obsVal(s.gust)}` : ""}</td></tr>
       <tr><td>Rain, last hour</td><td>${obsVal(s.rain1h, " mm", 1)}</td></tr>${s.snow != null ? `<tr><td>Snow depth</td><td>${obsVal(s.snow, " cm")}</td></tr>` : ""}</table>
-      <div class="sub" id="obs-hist-${escF(s.id.replace(/\W/g, "_"))}">${s.src === "MB" ? "Loading the last 24 h…" : ""}</div></div>`;
+      <div class="sub" id="obs-hist-${escF(s.id.replace(/\W/g, "_"))}">${s.src === "MB" || s.src === "CREW" ? "Loading the last 24 h…" : ""}</div></div>`;
   }
   async function obsHistory(s) {
-    if (s.src !== "MB") return;
+    if (s.src !== "MB" && s.src !== "CREW") return;
     const el = document.getElementById(`obs-hist-${s.id.replace(/\W/g, "_")}`);
     try {
       const j = await (await fetch(`/api/obs/history/${encodeURIComponent(s.id)}`)).json();

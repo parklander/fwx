@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FWX stations</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --ink: #1d2329; --mute: #5b6670; --line: #dde2e6; --ok: #2e7d32; --bad: #b3261e; --warn: #b26a00; --bg: #f6f7f8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { position: sticky; top: 0; z-index: 1000; background: var(--ink); color: #fff; padding: 10px 14px calc(10px); display: flex; gap: 14px; align-items: center; }
+  header b { flex: 1; } header a { color: #cfd8df; text-decoration: none; padding: 6px 2px; }
+  main { max-width: 760px; margin: 0 auto; padding: 12px 12px calc(40px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  h2 { font-size: 16px; margin: 0 0 8px; display: flex; gap: 8px; align-items: baseline; }
+  h2 .n { background: var(--warn); color: #fff; border-radius: 10px; padding: 0 8px; font-size: 13px; }
+  .muted { color: var(--mute); font-size: 13px; }
+  #map { height: 240px; border-radius: 8px; border: 1px solid var(--line); }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0 0; scroll-margin-top: 70px; }
+  .card.pending { border-color: var(--warn); border-width: 2px; }
+  .card.hl { box-shadow: 0 0 0 3px #f2a978; }
+  .card .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .card .id { font-weight: 700; word-break: break-all; }
+  .tag { font-size: 12px; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+  .tag.pending { background: #fff1db; color: var(--warn); } .tag.approved { background: #e3f1e4; color: var(--ok); }
+  .tag.ignored { background: #eee; color: var(--mute); } .tag.private { background: #e8eaf6; color: #303f9f; }
+  .wx { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+  .wx div { background: var(--bg); border-radius: 6px; padding: 6px 8px; } .wx b { display: block; font-size: 17px; }
+  .wx span { font-size: 11px; color: var(--mute); text-transform: uppercase; letter-spacing: .03em; }
+  input[type=text] { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  select { font: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; min-height: 46px; padding: 0 16px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; flex: 1; }
+  button.go { background: var(--ok); border-color: var(--ok); color: #fff; }
+  button.danger { color: var(--bad); border-color: #e8b4af; }
+  button.small { min-height: 38px; flex: 0 0 auto; font-weight: 500; }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .row > input, .row > select { flex: 1; min-width: 0; }
+  .keybox { background: #fffbe6; border: 2px solid #e7c14a; border-radius: 10px; padding: 12px; }
+  .keybox code { display: block; word-break: break-all; background: #fff; padding: 8px; border-radius: 6px; margin: 6px 0; font-size: 13px; }
+  pre { white-space: pre-wrap; word-break: break-all; font: 12px/1.4 ui-monospace, Consolas, monospace; background: #fff; padding: 8px; border-radius: 6px; }
+  .gw { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .gw:first-child { border-top: 0; }
+  .gw.revoked { opacity: .55; }
+  details summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; font-weight: 600; }
+  #toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 2000; }
+</style>
+</head>
+<body>
+<header><b>FWX stations</b><a href="/admin">Admin</a><a href="/">Map</a></header>
+<main>
+  <section id="locked" hidden>
+    <h2>Admin key</h2>
+    <p class="muted">Open <code>/admin#t=&lt;key&gt;</code> once on this device, or paste the key here.</p>
+    <div class="row"><input id="tok" type="text" autocomplete="off" placeholder="admin key"><button id="tok-go" class="go small">Open</button></div>
+  </section>
+
+  <div id="app" hidden>
+    <section id="pend-s">
+      <h2>Waiting for approval <span class="n" id="pend-n"></span></h2>
+      <p class="muted" id="pend-none">Nothing waiting. A station ID a gateway hasn't sent before shows up here, and you get a notification.</p>
+      <div id="pend"></div>
+    </section>
+
+    <section><div id="map"></div><p class="muted" id="map-note"></p></section>
+
+    <section>
+      <h2>Stations</h2>
+      <div id="stns"><p class="muted">No approved or ignored stations yet.</p></div>
+    </section>
+
+    <section>
+      <h2>Gateways</h2>
+      <p class="muted">Each gateway (a T-Deck) has its own key and can post for any station in its group. Revoke a lost one; the others carry on.</p>
+      <div id="newkey"></div>
+      <div id="gws"></div>
+      <details id="gw-add-d"><summary>+ Add a gateway</summary>
+        <div class="row"><select id="gw-grp"></select></div>
+        <div class="row"><input id="gw-label" type="text" placeholder="label, e.g. tdeck-01"></div>
+        <div class="btns"><button id="gw-add" class="go">Make key</button></div>
+      </details>
+    </section>
+
+    <section>
+      <h2>Groups</h2>
+      <div id="grps"></div>
+      <details><summary>+ Add a group</summary>
+        <div class="row"><input id="grp-name" type="text" placeholder="e.g. Shilo Rx crew"></div>
+        <div class="btns"><button id="grp-add" class="go">Add group</button></div>
+      </details>
+    </section>
+  </div>
+</main>
+<div id="toast" hidden></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/stations.js"></script>
+</body>
+</html>

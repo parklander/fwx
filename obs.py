@@ -162,6 +162,7 @@ def mb_readings():
 class Obs:
     def __init__(self):
         self.lock = threading.Lock()
+        self.crew = None  # stations.CrewStations: crew/field stations posted through gateways (app.py sets it)
         self.eccc, self.mb, self.mb_hist, self.mb_meta = {}, {}, {}, {}
         self.status = {"eccc": {"checked": None, "ok": None, "error": None, "n": 0},
                        "mb": {"checked": None, "ok": None, "error": None, "n": 0}}
@@ -239,13 +240,25 @@ class Obs:
         with self.lock:
             st = list(self.eccc.values()) + list(self.mb.values())
             status = json.loads(json.dumps(self.status))
+        st += self._crew()
         if bbox:
             w, s, e, n = bbox
             st = [x for x in st if w <= x["lon"] <= e and s <= x["lat"] <= n]
         return {"stations": st, "status": status, "stale_min": STALE_MIN}
 
+    def _crew(self):
+        if not self.crew:
+            return []
+        try:
+            return self.crew.latest()
+        except Exception as e:
+            log.warning("crew stations: %s", e)
+            return []
+
     def history(self, sid):
-        """Last 24 h for a Manitoba station (ECCC readings aren't kept)."""
+        """Last 24 h for a Manitoba or crew station (ECCC readings aren't kept)."""
+        if sid.startswith("crew:") and self.crew:
+            return self.crew.history(sid)
         if not sid.startswith("mb:"):
             return []
         with self.lock:
@@ -261,6 +274,7 @@ class Obs:
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_min)).strftime("%Y-%m-%dT%H:%M")
         with self.lock:
             st = list(self.eccc.values()) + list(self.mb.values())
+        st += self._crew()
         out = []
         for x in st:
             if x["t"] < cutoff:

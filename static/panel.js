@@ -178,7 +178,8 @@
     const age = Math.max(0, Math.round((Date.now() - Date.parse(o.t)) / 60e3));
     const ago = age < 90 ? `${age} min ago` : `${Math.round(age / 60)} h ago`;
     const dir = (b) => COMPASS[Math.round(b / 22.5) % 16];
-    const net = o.src === "MB" ? `Manitoba fire weather network${o.owner ? `, ${o.owner}` : ""}` : `ECCC${o.owner && o.owner !== "MSC" ? `, ${o.owner}` : ""}`;
+    const net = o.src === "MB" ? `Manitoba fire weather network${o.owner ? `, ${o.owner}` : ""}`
+      : o.src === "CREW" ? `crew station, ${o.owner} (provisional)` : `ECCC${o.owner && o.owner !== "MSC" ? `, ${o.owner}` : ""}`;
     let fc = "";
     if (h) {
       const i = h.time.findIndex((t) => t >= w.now);

@@ -5,6 +5,7 @@ yesterday and steps the hourly FFMC (Van Wagner 1977, as in the cffdrs package's
 Open-Meteo's hourly temperature, RH, wind and rain. ISI and FWI then use that hourly FFMC with the
 hourly wind and CWFIS's daily BUI for that day (the last CWFIS BUI is held past the end of its forecast).
 """
+import json
 import logging
 import math
 import threading
@@ -23,25 +24,181 @@ HOURLY = ["temperature_2m", "relative_humidity_2m", "precipitation", "wind_speed
 DAILY = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "sunrise", "sunset"]
 
 _session = requests.Session()
-_cache, _lock = {}, threading.Lock()
+_cache, _lock = {}, threading.Lock()   # (lat, lon) -> (fetched epoch, data)
+
+# Last good forecast per point, on disk so it survives restarts. app.py sets this to data/openmeteo.
+CACHE_DIR = None
+FRESH_S = 65 * 60          # the hourly refresh keeps every area inside this, so pages never wait on Open-Meteo
+STALE_MAX_S = 48 * 3600    # a cached forecast older than this isn't shown (past_days=1 + 7 days still covers it)
+REFRESH_MIN = 60           # background refresh of every area's point
+RETRY_MIN = 10             # ...and how soon to try again after a failed cycle
+BACKOFF_S = 300            # after an upstream failure, page requests use the cache for this long without retrying
+_down_until = 0.0
+status = {"last_try": None, "last_ok": None, "points": 0, "failed": 0, "reason": None}
 
 
-def open_meteo(lat, lon):
-    """Open-Meteo GEM forecast: yesterday plus 7 days, hourly and daily, local time (cached 30 min)."""
-    key = (round(lat, 3), round(lon, 3))
-    with _lock:
-        hit = _cache.get(key)
-        if hit and time.time() - hit[0] < 1800:
-            return hit[1]
-    r = _session.get(OPEN_METEO, timeout=30, params={
+class Unavailable(Exception):
+    pass
+
+
+def _key(lat, lon):
+    return (round(lat, 3), round(lon, 3))
+
+
+def _path(key):
+    return CACHE_DIR / f"{key[0]:.3f}_{key[1]:.3f}.json" if CACHE_DIR else None
+
+
+def reason(e):
+    """Short words for a failed call: '503 The service is overloaded', 'timed out', ..."""
+    r = getattr(e, "response", None)
+    if r is not None:
+        try:
+            why = (r.json() or {}).get("reason")
+        except ValueError:
+            why = None
+        return f"{r.status_code} {why or r.reason}".strip()
+    if isinstance(e, requests.Timeout):
+        return "timed out"
+    if isinstance(e, requests.ConnectionError):
+        return "connection failed"
+    return str(e)[:120]
+
+
+def _fetch(lat, lon):
+    r = _session.get(OPEN_METEO, timeout=25, params={
         "latitude": lat, "longitude": lon, "models": MODEL, "timezone": "auto",
         "past_days": 1, "forecast_days": 7, "wind_speed_unit": "kmh",
         "hourly": ",".join(HOURLY), "daily": ",".join(DAILY)})
     r.raise_for_status()
     data = r.json()
-    with _lock:
-        _cache[key] = (time.time(), data)
+    if data.get("error") or "hourly" not in data:
+        raise ValueError(data.get("reason") or "no hourly data in the response")
     return data
+
+
+def _store(key, data):
+    t = time.time()
+    with _lock:
+        _cache[key] = (t, data)
+    path = _path(key)
+    if path:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"fetched": t, "data": data}))
+            tmp.replace(path)
+        except OSError as e:
+            log.warning("Open-Meteo cache write %s: %s", path, e)
+    return t
+
+
+def _cached(key):
+    with _lock:
+        hit = _cache.get(key)
+    if hit:
+        return hit
+    path = _path(key)
+    if path and path.exists():
+        try:
+            doc = json.loads(path.read_text())
+            hit = (doc["fetched"], doc["data"])
+            with _lock:
+                _cache[key] = hit
+            return hit
+        except (OSError, ValueError, KeyError):
+            pass
+    return None
+
+
+def point(lat, lon):
+    """Open-Meteo GEM forecast for a point: yesterday plus 7 days, hourly and daily, local time.
+
+    Returns (data, fetched_epoch, problem). Serves the cache while it is fresh (the hourly refresh keeps it so);
+    otherwise tries Open-Meteo once, and if that fails serves the last good forecast (up to STALE_MAX_S old) with
+    problem set to why. Raises Unavailable when there is nothing usable.
+    """
+    global _down_until
+    key = _key(lat, lon)
+    hit = _cached(key)
+    age = time.time() - hit[0] if hit else None
+    if hit and age < FRESH_S:
+        return hit[1], hit[0], None
+    problem = None
+    if time.time() >= _down_until:
+        try:
+            data = _fetch(lat, lon)
+            return data, _store(key, data), None
+        except Exception as e:
+            problem = reason(e)
+            _down_until = time.time() + BACKOFF_S
+            log.warning("Open-Meteo %s,%s: %s", lat, lon, problem)
+    else:
+        problem = status.get("reason") or "not answering"
+    if hit and age < STALE_MAX_S:
+        return hit[1], hit[0], problem
+    raise Unavailable(problem or "no forecast cached")
+
+
+def open_meteo(lat, lon):
+    """The forecast data only (cached or stale), for callers that don't care how old it is."""
+    return point(lat, lon)[0]
+
+
+def refresh_all(areas, stop=None):
+    """Fetch every area's point now, with retries. Gives up on the cycle after 3 points fail in a row
+    (Open-Meteo is down; no sense hammering it). Updates `status`."""
+    pts = list(dict.fromkeys(_key(a["lat"], a["lon"]) for a in areas if a.get("lat") is not None))
+    failed, run, why = 0, 0, None
+    for n, (lat, lon) in enumerate(pts):
+        if stop is not None and stop.is_set():
+            return
+        if run >= 3:
+            failed += len(pts) - n
+            break
+        ok = False
+        for wait in (0, 5, 30):
+            if wait and stop is not None and stop.wait(wait):
+                return
+            try:
+                _store((lat, lon), _fetch(lat, lon))
+                ok = True
+                break
+            except Exception as e:
+                why = reason(e)
+                code = getattr(getattr(e, "response", None), "status_code", None)
+                if code is not None and 400 <= code < 500 and code != 429:
+                    break  # our request is wrong; retrying won't help
+        if ok:
+            run = 0
+        else:
+            failed, run = failed + 1, run + 1
+        time.sleep(1)  # be polite: ~one call a second
+    now = time.time()
+    status.update(last_try=now, points=len(pts), failed=failed, reason=why if failed else None)
+    if not failed:
+        status["last_ok"] = now
+        global _down_until
+        _down_until = 0.0
+    else:
+        log.warning("Open-Meteo refresh: %d of %d points failed (%s)", failed, len(pts), why)
+
+
+def oldest_cache_age():
+    """Hours since the oldest cached point was fetched (None if nothing cached)."""
+    with _lock:
+        ts = [t for t, _ in _cache.values()]
+    return (time.time() - min(ts)) / 3600 if ts else None
+
+
+def loop(stop, areas_fn):
+    stop.wait(20)
+    while not stop.is_set():
+        try:
+            refresh_all(areas_fn(), stop)
+        except Exception:
+            log.exception("Open-Meteo refresh")
+        stop.wait((REFRESH_MIN if not status.get("failed") else RETRY_MIN) * 60)
 
 
 # ---- FWI System, hourly FFMC ------------------------------------------------------------------------
@@ -125,7 +282,7 @@ def hourly_fire(times, temp, rh, ws, rain, cwfis_rows):
 
 
 def area_weather(area, cwfis_rows):
-    om = open_meteo(area["lat"], area["lon"])
+    om, fetched, problem = point(area["lat"], area["lon"])
     h = om["hourly"]
     times = h["time"]
     ffmc, isi_h, fwi_h, start = hourly_fire(times, h["temperature_2m"], h["relative_humidity_2m"],
@@ -151,4 +308,6 @@ def area_weather(area, cwfis_rows):
     tz = om.get("timezone") or "UTC"
     return {"model": "ECCC GEM via Open-Meteo", "timezone": tz, "now": datetime.now(ZoneInfo(tz)).strftime("%Y-%m-%dT%H:00"),
             "fire_start": start,
+            "fetched": datetime.fromtimestamp(fetched, ZoneInfo(tz)).isoformat(timespec="minutes"),
+            "stale": problem is not None, "stale_reason": problem,
             "hourly": hourly, "daily": daily}

@@ -89,6 +89,10 @@
     const at = fetched.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz || undefined });
     const problems = Object.values(DATA.errors || {});
     if (DATA.refreshFailed) problems.push("refresh failed; showing the last good data");
+    if (DATA.weather?.stale) {
+      const wt = new Date(DATA.weather.fetched).toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz || undefined });
+      problems.push(`Open-Meteo isn't answering (${DATA.weather.stale_reason || "error"}); weather forecast is from ${wt}`);
+    }
     const stale = ageMin > STALE_MIN || problems.length > 0;
     const parts = [`Forecast fetched ${at}${tz ? ` ${tzAbbr(tz)}` : ""}${ageMin > 60 ? ` (${Math.round(ageMin / 60)} h ago)` : ""}`];
     if (DATA.cwfis_last) parts.push(`CWFIS daily to ${dayLong(DATA.cwfis_last)}`);

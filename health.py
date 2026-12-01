@@ -135,12 +135,22 @@ def cwfis_check(cwfis, today_fn):
 
 
 def weather_check(wxpoint, area_fn):
+    """Judged on the hourly background refresh of every area's point, not on a call of its own."""
     def fn():
-        a = area_fn()
-        if not a:
-            return True, "No area to test."
-        wxpoint.open_meteo(a["lat"], a["lon"])  # cached 30 min, so this costs at most one call per half hour
-        return True, f"Open-Meteo answering ({a['name']})."
+        st = wxpoint.status
+        if st.get("last_try") is None:
+            return True, "Waiting for the first hourly Open-Meteo refresh."
+        since = (datetime.now(timezone.utc).timestamp() - st["last_try"]) / 3600
+        if since > 2.5:
+            return False, f"No Open-Meteo refresh for {since:.1f} h; the refresh loop may have stopped."
+        if st.get("failed"):
+            old = wxpoint.oldest_cache_age()
+            cached = (f"serving cached forecasts, oldest {old:.1f} h old" if old is not None
+                      else "no cached forecasts to serve")
+            stale_out = old is not None and old * 3600 > wxpoint.STALE_MAX_S
+            return False, (f"Open-Meteo upstream problem ({st.get('reason')}): {st['failed']} of {st['points']} areas "
+                           f"not refreshed; {'forecasts now too old to show' if stale_out else cached}.")
+        return True, f"Open-Meteo: {st['points']} areas refreshed."
     return fn
 
 

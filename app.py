@@ -48,6 +48,7 @@ def today():
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
 snowdepth.HISTORY_FILE = DATA / "snow_history.json"  # a daily sample of snow cover per area
+wxpoint.CACHE_DIR = DATA / "openmeteo"  # last good Open-Meteo forecast per area, served when Open-Meteo is down
 log_tally = report_mod.LogTally()  # warnings and errors, counted for the weekly report
 logging.getLogger().addHandler(log_tally)
 log = logging.getLogger("app")
@@ -104,6 +105,7 @@ _stop = threading.Event()
 @asynccontextmanager
 async def lifespan(app):
     threading.Thread(target=wx_alerts.loop, args=(_stop,), name="alerts", daemon=True).start()
+    threading.Thread(target=wxpoint.loop, args=(_stop, _aoi_list), name="openmeteo", daemon=True).start()
     if os.environ.get("FW_FIRES", "1") != "0":
         threading.Thread(target=fire_data.loop, args=(_stop,), name="fires", daemon=True).start()
     if os.environ.get("FW_RDPS", os.environ.get("FW_WIND", "1")) != "0":

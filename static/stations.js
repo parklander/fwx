@@ -60,7 +60,7 @@
         <span><span class="tag ${s.status}">${s.status}</span>${s.private ? ` <span class="tag private">private</span>` : ""}</span></div>
       <div class="muted">${s.name ? `${esc(s.sid)} · ` : ""}${esc(grpName(s.grp))} · via ${esc(gwLabel(s.gateway))} · last heard ${ago(s.last_seen)} · ${s.n24} readings in 24 h</div>
       <div class="muted">${s.lat != null ? `${(+s.lat).toFixed(5)}, ${(+s.lon).toFixed(5)}` : "no position"}${r ? ` · reading at ${new Date(r.t).toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}
-        ${s.lat != null ? ` · <a href="#" data-act="zoom">show on map</a>` : ""}</div>
+        ${s.lat != null ? ` · <a href="#" data-act="zoom">show on map</a>` : ""} · <a href="/station?ids=${encodeURIComponent("crew:" + s.id)}" target="_blank" rel="noopener">history</a></div>
       ${wxGrid(r)}
       ${pend ? `<input type="text" data-f="name" placeholder="Name it (e.g. Burn unit 4 north)" value="${esc(s.name || "")}">
         <div class="btns"><button class="go" data-act="approve">Approve</button><button class="danger" data-act="ignore">Ignore</button></div>`

@@ -313,6 +313,10 @@ body.settings-open #controls { display: block; }
 .obs-ic .l { position: absolute; left: 21px; top: 3px; white-space: nowrap; font: 600 11px/1.15 system-ui, sans-serif; color: #111;
   background: rgba(255,255,255,.82); border-radius: 3px; padding: 0 3px; }
 .obs-ic.stale { opacity: .45; } .obs-ic.stale .a { color: #777 !important; }
+.obs-ic.crew .l { background: #fff3d6; box-shadow: 0 0 0 1px #e0a12b; }
+#controls .obsnet { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 4px; }
+#controls .obsnet[hidden] { display: none; }
+#controls .obsnet label { justify-content: flex-start; gap: 5px; margin: 0; }
 .obs-pop td { padding: 1px 8px 1px 0; } .obs-pop .sub { color: #5b6670; font-size: 12px; }
 #controls .obskey { font-size: 12px; color: #4a535b; margin: 2px 0 0; }
 #lg-main:not([hidden]) + #lg-snow:not([hidden]) { margin-top: 8px; padding-top: 6px; border-top: 1px solid #dde2e6; }

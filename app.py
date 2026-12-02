@@ -11,7 +11,7 @@ import re
 import secrets
 import threading
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -458,10 +458,13 @@ def fire_map(bbox: str | None = Query(None, pattern=r"^-?[\d.]+,-?[\d.]+,-?[\d.]
 
 
 @app.get("/api/obs")
-def observations(bbox: str | None = Query(None, pattern=r"^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$")):
-    """Latest reading at each station (ECCC and Manitoba), optionally inside west,south,east,north."""
+def observations(bbox: str | None = Query(None, pattern=r"^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$"),
+                 src: str | None = Query(None, pattern=r"^[A-Z,]{0,30}$")):
+    """Latest reading at each station (ECCC, Manitoba and crew), optionally inside west,south,east,north and only
+    the networks in src (any of ECCC,MB,CREW)."""
     box = tuple(float(x) for x in bbox.split(",")) if bbox else None
-    return Response(json.dumps(obs_data.stations(box), separators=(",", ":")), media_type="application/json",
+    srcs = [x for x in (src or "").split(",") if x in ("ECCC", "MB", "CREW")] or None
+    return Response(json.dumps(obs_data.stations(box, srcs), separators=(",", ":")), media_type="application/json",
                     headers={"Cache-Control": "public, max-age=120"})
 
 
@@ -653,6 +656,84 @@ def admin_crew_action(action: str, b: dict = Body(...), x_admin_token: str = Hea
     except (KeyError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
+
+
+def _is_admin(token):
+    return bool(ADMIN_TOKEN and token and secrets.compare_digest(token, ADMIN_TOKEN))
+
+
+def _crew_ids(ids):
+    out = [x.strip() for x in (ids or "").split(",") if x.strip()][:8]
+    if not out or not all(re.fullmatch(r"(crew:)?[\w.-]{1,40}:[\w.-]{1,40}", x) for x in out):
+        raise HTTPException(400, "ids: one to eight station ids, comma separated")
+    return out
+
+
+def _forecast_at(lat, lon, t0, t1):
+    """The Open-Meteo GEM hourly forecast at a point over [t0, t1], times in UTC, for comparing with observations.
+    Open-Meteo keeps yesterday plus 7 days, so older ranges get nothing."""
+    try:
+        om, fetched, problem = wxpoint.point(round(lat, 2), round(lon, 2))
+    except Exception as e:
+        return {"error": str(e)[:120]}
+    off = timedelta(seconds=om.get("utc_offset_seconds", 0))
+    h = om["hourly"]
+    keep = {"t": [], "temp": [], "rh": [], "ws": [], "gust": [], "wd": []}
+    for i, lt in enumerate(h["time"]):
+        t = (datetime.fromisoformat(lt) - off).replace(tzinfo=timezone.utc)
+        if t0 <= t <= t1:
+            keep["t"].append(crew_mod._iso(t))
+            for k, src in (("temp", "temperature_2m"), ("rh", "relative_humidity_2m"), ("ws", "wind_speed_10m"),
+                           ("gust", "wind_gusts_10m"), ("wd", "wind_direction_10m")):
+                keep[k].append(h[src][i])
+    return keep | {"model": "ECCC GEM via Open-Meteo", "stale": problem is not None,
+                   "fetched": crew_mod._iso(datetime.fromtimestamp(fetched, timezone.utc))}
+
+
+@app.get("/api/crew/history")
+def crew_history(ids: str, frm: str | None = Query(None, alias="from"), to: str | None = None,
+                 forecast: bool = True, x_admin_token: str = Header("")):
+    """Readings of 1-8 crew stations over a range (default the last 24 h, at most 31 days), thinned into buckets
+    when there are too many for a chart. With one station, also the forecast at its position for the same hours.
+    Approved, public stations only, unless the admin key is sent."""
+    admin = _is_admin(x_admin_token)
+    try:
+        t0, t1 = crew_mod.parse_range(frm, to)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    stations = [h for h in (crew.history_range(i, t0, t1, admin) for i in _crew_ids(ids)) if h]
+    if not stations:
+        raise HTTPException(404, "no such station, or it isn't public")
+    out = {"from": crew_mod._iso(t0), "to": crew_mod._iso(t1), "stations": stations}
+    s = stations[0]
+    if forecast and len(stations) == 1 and s["lat"] is not None:
+        out["forecast"] = _forecast_at(s["lat"], s["lon"], t0, t1)
+    return out
+
+
+@app.get("/api/crew/stations")
+def crew_station_list():
+    """Approved public crew stations with a reading in the last few hours (for the history page's compare picker)."""
+    return {"stations": [{k: x[k] for k in ("id", "name", "owner", "lat", "lon", "t")} for x in crew.latest()]}
+
+
+@app.get("/api/crew/history.csv")
+def crew_history_csv(ids: str, frm: str | None = Query(None, alias="from"), to: str | None = None,
+                     x_admin_token: str = Header("")):
+    """Every reading (not thinned) of 1-8 crew stations over the range, as CSV."""
+    try:
+        t0, t1 = crew_mod.parse_range(frm, to)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    text, n = crew.history_csv(_crew_ids(ids), t0, t1, _is_admin(x_admin_token))
+    name = f"fwx-stations-{t0:%Y%m%d-%H%M}-{t1:%Y%m%d-%H%M}.csv"
+    return Response(text, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Rows": str(n), "Cache-Control": "no-store"})
+
+
+@app.get("/station")
+def station_page():
+    return FileResponse(ROOT / "static" / "station.html", media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/admin/stations")

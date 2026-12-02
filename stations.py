@@ -22,6 +22,7 @@ lat/lon may be left out for a station that already has a position. Unknown field
 """
 import hashlib
 import logging
+import math
 import re
 import secrets
 import sqlite3
@@ -58,6 +59,55 @@ def _iso(d):
 def slug(name):
     s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30]
     return s or "group"
+
+
+MAX_RANGE_D = 31
+MAX_POINTS = 800                       # per station, before thinning into buckets
+BUCKETS_MIN = (5, 10, 15, 30, 60, 120)
+
+
+def parse_range(frm, to):
+    """(from, to) as aware UTC datetimes; defaults to the last 24 h; at most MAX_RANGE_D days."""
+    def p(x):
+        d = datetime.fromisoformat(x.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    t1 = p(to) if to else _now()
+    t0 = p(frm) if frm else t1 - timedelta(hours=24)
+    if t0 >= t1:
+        raise ValueError("'from' must be before 'to'")
+    if t1 - t0 > timedelta(days=MAX_RANGE_D):
+        raise ValueError(f"at most {MAX_RANGE_D} days at a time")
+    return t0, t1
+
+
+def _bucket(rows, minutes):
+    """Thin rows into fixed buckets: mean temp/RH/wind, lowest RH, highest gust and rain, vector-mean direction."""
+    out, cur, key = [], [], None
+    step = minutes * 60
+
+    def flush():
+        if not cur:
+            return
+        avg = lambda k: (lambda v: round(sum(v) / len(v), 2) if v else None)([r[k] for r in cur if r[k] is not None])
+        mx = lambda k: (lambda v: max(v) if v else None)([r[k] for r in cur if r[k] is not None])
+        mn = lambda k: (lambda v: min(v) if v else None)([r[k] for r in cur if r[k] is not None])
+        u = [(r["ws"] or 0) * math.sin(math.radians(r["wd"])) for r in cur if r["wd"] is not None]
+        v = [(r["ws"] or 0) * math.cos(math.radians(r["wd"])) for r in cur if r["wd"] is not None]
+        wd = round(math.degrees(math.atan2(sum(u), sum(v))) % 360) if u and (any(u) or any(v)) else None
+        last = cur[-1]
+        out.append({"t": _iso(datetime.fromtimestamp(key * step, timezone.utc)), "n": len(cur),
+                    "temp": avg("temp"), "rh": avg("rh"), "rh_min": mn("rh"), "ws": avg("ws"),
+                    "gust": mx("gust") if mx("gust") is not None else mx("ws"), "wd": wd, "rain1h": mx("rain1h"),
+                    "pres": avg("pres"), "batt": last["batt"], "lat": last["lat"], "lon": last["lon"]})
+
+    for r in rows:
+        k = int(datetime.fromisoformat(r["t"].replace("Z", "+00:00")).timestamp() // step)
+        if k != key:
+            flush()
+            cur, key = [], k
+        cur.append(r)
+    flush()
+    return out
 
 
 class Refused(Exception):
@@ -261,6 +311,60 @@ class CrewStations:
         self._pruned = time.time()
         with self.lock:
             self.db.execute("DELETE FROM readings WHERE t < ?", (_iso(_now() - timedelta(days=KEEP_DAYS)),))
+
+    # ---- history: a range of readings for review (thinned for charts) and CSV ------------------------------
+    def _station_info(self, st_id, admin):
+        where = "s.id=?" if admin else f"s.id=? AND {self._public()}"
+        rows = self._q(f"SELECT s.id, s.sid, s.name, s.status, s.private, s.lat, s.lon, s.last_seen, gr.name AS owner, "
+                       f"gr.private AS group_private FROM stations s JOIN groups gr ON gr.id=s.grp WHERE {where}", (st_id,))
+        return rows[0] if rows else None
+
+
+    def _raw(self, st_id, t0, t1):
+        return self._q("SELECT t, station, lat, lon, temp, rh, ws, gust, wd, rain1h, pres, batt, gateway FROM readings "
+                       "WHERE station=? AND t>=? AND t<=? ORDER BY t", (st_id, _iso(t0), _iso(t1)))
+
+
+    def history_range(self, public_id, t0, t1, admin=False):
+        """One station's readings for review. None if it doesn't exist or isn't visible to this reader."""
+        st_id = public_id[5:] if public_id.startswith("crew:") else public_id
+        with self.lock:
+            info = self._station_info(st_id, admin)
+            if not info:
+                return None
+            rows = self._raw(st_id, t0, t1)
+        bucket = 0
+        if len(rows) > MAX_POINTS:
+            span_min = (t1 - t0).total_seconds() / 60
+            bucket = next((b for b in BUCKETS_MIN if span_min / b <= MAX_POINTS), BUCKETS_MIN[-1])
+            rows = _bucket(rows, bucket)
+        else:
+            rows = [{k: r[k] for k in r if k not in ("station", "gateway")} for r in rows]
+        return {"id": "crew:" + st_id, "sid": info["sid"], "name": info["name"] or info["sid"], "owner": info["owner"],
+                "status": info["status"], "private": bool(info["private"] or info["group_private"]),
+                "lat": info["lat"], "lon": info["lon"], "last_seen": info["last_seen"], "bucket_min": bucket, "rows": rows}
+
+
+    def history_csv(self, public_ids, t0, t1, admin=False):
+        """Raw readings of one or more stations as CSV text (no thinning). Stations not visible are skipped."""
+        import csv
+        import io
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(("time_utc", "station", "name", "lat", "lon", "temp_c", "rh_pct", "wind_kmh", "gust_kmh", "wind_dir_deg",
+                    "rain_1h_mm", "pressure_hpa", "battery_v", "gateway"))
+        n = 0
+        with self.lock:
+            for pid in public_ids:
+                st_id = pid[5:] if pid.startswith("crew:") else pid
+                info = self._station_info(st_id, admin)
+                if not info:
+                    continue
+                for r in self._raw(st_id, t0, t1):
+                    w.writerow((r["t"], info["sid"], info["name"] or "", r["lat"], r["lon"], r["temp"], r["rh"], r["ws"],
+                                r["gust"], r["wd"], r["rain1h"], r["pres"], r["batt"], r["gateway"]))
+                    n += 1
+        return buf.getvalue(), n
 
     # ---- public views (shaped like obs.py's stations) -----------------------------------------------------
     def _public(self):

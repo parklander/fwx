@@ -6,7 +6,7 @@
   const iso = (d) => d.toISOString().slice(0, 10);
   const today = iso(new Date(Date.now() - new Date().getTimezoneOffset() * 60000));
   const prefs = (() => { try { return JSON.parse(localStorage.getItem("cwfis-prefs") || "{}"); } catch (_) { return {}; } })();
-  const layerState = () => ({ layer: $("layer").value, wind: $("wind").value, precip: $("precip").value, mslp: $("mslp").value, basemap: $("basemap").value, fires: $("fires").value, repfires: $("repfires").value, smoke: $("smoke").value, obs: $("obs").value });
+  const layerState = () => ({ layer: $("layer").value, wind: $("wind").value, precip: $("precip").value, mslp: $("mslp").value, basemap: $("basemap").value, fires: $("fires").value, repfires: $("repfires").value, smoke: $("smoke").value, obs: $("obs").value, obsnet: $("obsnet").dataset.ready ? obsNets().join(",") : (prefs.obsnet ?? "ECCC,MB,CREW") });
   // usage beacon: page, base and layers on, for the admin page (see /about); never blocks anything
   const TRK = window.FWXTrack || { init() {}, send() {}, act() {}, feedback() {} };
   TRK.init("main", () => {
@@ -1106,6 +1106,7 @@
   const obsLayer = L.layerGroup();
   // only what's in view (plus a margin), and only from OBS_MIN_ZOOM in: zoomed out to all of Canada nothing is fetched
   const OBS_MIN_ZOOM = 6, OBS_FRESH_MS = 5 * 60e3;
+  function obsNets() { return [...document.querySelectorAll("#obsnet input:checked")].map((c) => c.dataset.net); }
   let OBS = null, obsTimer = null, obsMove = null, obsBox = null, obsAt = 0;
   const OBS_COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
   const obsCol = (s) => (s == null ? "#777" : (window.WindLayer?.RAMP || [[Infinity, "#1e8cf0"]]).find(([top]) => s < top)[1]);
@@ -1125,7 +1126,7 @@
       <tr><td>Humidity</td><td><b>${obsVal(s.rh, "%")}</b></td></tr>
       <tr><td>Wind</td><td><b>${s.wd != null ? OBS_COMPASS[Math.round(s.wd / 22.5) % 16] + " " : ""}${obsVal(s.ws, " km/h")}</b>${s.gust != null ? `, gusts ${obsVal(s.gust)}` : ""}</td></tr>
       <tr><td>Rain, last hour</td><td>${obsVal(s.rain1h, " mm", 1)}</td></tr>${s.snow != null ? `<tr><td>Snow depth</td><td>${obsVal(s.snow, " cm")}</td></tr>` : ""}</table>
-      <div class="sub" id="obs-hist-${escF(s.id.replace(/\W/g, "_"))}">${s.src === "MB" || s.src === "CREW" ? "Loading the last 24 h…" : ""}</div></div>`;
+      <div class="sub" id="obs-hist-${escF(s.id.replace(/\W/g, "_"))}">${s.src === "MB" || s.src === "CREW" ? "Loading the last 24 h…" : ""}</div>${s.src === "CREW" ? `<div class="sub"><a href="/station?ids=${encodeURIComponent(s.id)}" target="_blank" rel="noopener">History, charts and CSV ›</a></div>` : ""}</div>`;
   }
   async function obsHistory(s) {
     if (s.src !== "MB" && s.src !== "CREW") return;
@@ -1146,12 +1147,13 @@
   function drawObs() {
     obsLayer.clearLayers();
     if ($("obs").value === "off" || !OBS) return;
-    const b = map.getBounds().pad(0.15), z = map.getZoom(), stale = OBS.stale_min || 75;
-    const inView = OBS.stations.filter((s) => b.contains([s.lat, s.lon]));
+    const b = map.getBounds().pad(0.15), z = map.getZoom(), stale = OBS.stale_min || 75, nets = obsNets();
+    const inView = OBS.stations.filter((s) => nets.includes(s.src) && b.contains([s.lat, s.lon]));
     if (z < 7 || inView.length > 450) {  // zoomed out: coloured dots only
       for (const s of inView) {
         const old = obsAge(s.t) > stale;
-        L.circleMarker([s.lat, s.lon], { renderer: obsCanvas, radius: z < 5 ? 3 : 4.5, weight: 1, color: "#fff",
+        L.circleMarker([s.lat, s.lon], { renderer: obsCanvas, radius: s.src === "CREW" ? 5.5 : z < 5 ? 3 : 4.5,
+          weight: s.src === "CREW" ? 2 : 1, color: s.src === "CREW" ? "#e0a12b" : "#fff",
           fillColor: old ? "#999" : obsCol(s.ws), fillOpacity: old ? 0.5 : 0.95 })
           .bindPopup(() => obsPopup(s)).on("popupopen", () => obsHistory(s)).addTo(obsLayer);
       }
@@ -1163,23 +1165,27 @@
           : `<div class="a" style="color:#555">○</div>`;
         const lab = `${obsVal(s.temp, "°")} ${obsVal(s.rh, "%")}${s.ws != null ? `<br>${obsVal(s.ws)}${s.gust != null && s.gust >= s.ws + 8 ? `G${obsVal(s.gust)}` : ""}` : ""}`;
         L.marker([s.lat, s.lon], { pane: "obs", keyboard: false, title: s.name,
-          icon: L.divIcon({ className: `obs-ic${old ? " stale" : ""}`, html: `${arrow}<div class="l">${lab}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }) })
+          icon: L.divIcon({ className: `obs-ic${old ? " stale" : ""}${s.src === "CREW" ? " crew" : ""}`, html: `${arrow}<div class="l">${lab}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }) })
           .bindPopup(() => obsPopup(s)).on("popupopen", () => obsHistory(s)).addTo(obsLayer);
       }
     }
     if (!map.hasLayer(obsLayer)) obsLayer.addTo(map);
   }
   async function loadObs(force = false) {
-    const on = $("obs").value !== "off", far = map.getZoom() < OBS_MIN_ZOOM;
+    const nets = obsNets(), on = $("obs").value !== "off" && nets.length > 0;
+    // crew stations are few, so with only them chosen they show at any zoom
+    const far = map.getZoom() < OBS_MIN_ZOOM && nets.some((n) => n !== "CREW");
+    $("obsnet").hidden = $("obs").value === "off";
     $("obskey").hidden = !on;
     $("obshint").hidden = !on || !far;
     if (!on || far) { obsLayer.clearLayers(); map.removeLayer(obsLayer); return; }
     const view = map.getBounds();
-    if (!force && OBS && obsBox && obsBox.contains(view) && Date.now() - obsAt < OBS_FRESH_MS) { drawObs(); return; }
+    if (!force && OBS && obsBox && obsBox.contains(view) && OBS._nets === nets.join() && Date.now() - obsAt < OBS_FRESH_MS) { drawObs(); return; }
     const box = view.pad(0.5), f = (v) => v.toFixed(2);
     const bbox = [f(box.getWest()), f(box.getSouth()), f(box.getEast()), f(box.getNorth())].join(",");
     try {
-      const j = await (await fetch(`/api/obs?bbox=${bbox}`, { cache: "no-store" })).json();
+      const j = await (await fetch(`/api/obs?bbox=${bbox}&src=${nets.join(",")}`, { cache: "no-store" })).json();
+      j._nets = nets.join();
       OBS = j; obsBox = box; obsAt = Date.now();
     } catch (_) { /* keep what we had */ }
     drawObs();
@@ -1187,7 +1193,15 @@
   map.on("moveend", () => { if ($("obs").value !== "off") { clearTimeout(obsMove); obsMove = setTimeout(() => loadObs(false), 250); } });
   obsTimer = setInterval(() => { if ($("obs").value !== "off") loadObs(true); }, OBS_FRESH_MS);
   $("obs").value = prefs.obs === "on" ? "on" : "off";
-  $("obs").onchange = () => { save(); loadObs(true); if (window.matchMedia("(max-width: 700px)").matches) closeSettings(); };
+  $("obs").onchange = () => { save(); loadObs(true); if ($("obs").value === "off" && window.matchMedia("(max-width: 700px)").matches) closeSettings(); };
+  {
+    const want = (prefs.obsnet ?? "ECCC,MB,CREW").split(",");
+    document.querySelectorAll("#obsnet input").forEach((c) => {
+      c.checked = want.includes(c.dataset.net);
+      c.onchange = () => { save(); loadObs(true); };
+    });
+    $("obsnet").dataset.ready = "1";
+  }
   loadObs();
 
   $("wind").value = ["particles", "arrows"].includes(prefs.wind) ? prefs.wind : "off";

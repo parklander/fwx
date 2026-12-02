@@ -236,11 +236,14 @@ class Obs:
             stop.wait(ECCC_EVERY_MIN * 60)
 
     # ---- views ------------------------------------------------------------------------------------------
-    def stations(self, bbox=None):
+    def stations(self, bbox=None, srcs=None):
+        """srcs: networks to include, any of ECCC, MB, CREW (default all)."""
+        srcs = set(srcs or ("ECCC", "MB", "CREW"))
         with self.lock:
-            st = list(self.eccc.values()) + list(self.mb.values())
+            st = (list(self.eccc.values()) if "ECCC" in srcs else []) + (list(self.mb.values()) if "MB" in srcs else [])
             status = json.loads(json.dumps(self.status))
-        st += self._crew()
+        if "CREW" in srcs:
+            st += self._crew()
         if bbox:
             w, s, e, n = bbox
             st = [x for x in st if w <= x["lon"] <= e and s <= x["lat"] <= n]

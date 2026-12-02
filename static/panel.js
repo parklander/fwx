@@ -186,7 +186,8 @@
       if (i >= 0) fc = `Forecast for this hour: ${r0(h.temp[i])}° · RH ${r0(h.rh?.[i])}% · ${r0(h.ws[i])} km/h${h.gust?.[i] != null ? ` gusting ${r0(h.gust[i])}` : ""}`;
     }
     const more = st.slice(1).map((x) => `${esc(x.name)} ${r0(x.temp)}° ${r0(x.rh)}% ${x.ws != null ? `${r0(x.ws)} km/h` : ""}`).join(" · ");
-    return `<div class="obsnow" title="${esc(net)}"><b>Observed</b> at ${esc(o.name)} <span class="s">(${o.km} km ${dir(o.bearing)} · ${ago})</span>:
+    const name = o.src === "CREW" ? `<a href="/station?ids=${encodeURIComponent(o.id)}" target="_blank" rel="noopener">${esc(o.name)}</a>` : esc(o.name);
+    return `<div class="obsnow" title="${esc(net)}"><b>Observed</b> at ${name} <span class="s">(${o.km} km ${dir(o.bearing)} · ${ago})</span>:
       <b>${r0(o.temp)}°</b> · RH <b>${r0(o.rh)}%</b> · ${arrow(o.wd)} <b>${r0(o.ws)}</b>${o.gust != null ? ` gusting ${r0(o.gust)}` : ""} km/h
       ${fc ? `<div class="s">${fc}</div>` : ""}${more ? `<div class="s">Nearby: ${more}</div>` : ""}</div>`;
   }

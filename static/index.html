@@ -84,6 +84,11 @@
       <h3>Observations <span>stations, now</span></h3>
       <label title="Latest reading at ECCC weather stations across Canada and Manitoba's fire weather stations">Stations <select id="obs">
         <option value="off">Off</option><option value="on">Wind, temperature, RH</option></select></label>
+      <div class="obsnet" id="obsnet" hidden>
+        <label title="Environment and Climate Change Canada, NAV CANADA and partner stations"><input type="checkbox" data-net="ECCC"> ECCC</label>
+        <label title="Manitoba Wildfire Service fire weather network"><input type="checkbox" data-net="MB"> Provincial</label>
+        <label title="Crew stations posted from the field (T-Deck gateways); provisional"><input type="checkbox" data-net="CREW"> Local (crew)</label>
+      </div>
       <div class="obskey" id="obshint" hidden><b>Zoom in to see stations.</b></div>
       <div class="obskey" id="obskey" hidden>Arrows point the way the wind blows, coloured by speed like the forecast. Labels: temperature °C and RH %. Greyed: no report in the last 75 min.</div>
     </section>

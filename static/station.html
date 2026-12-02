@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Station history · FWX</title>
+<link rel="icon" href="/static/icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root { --ink: #1d2329; --mute: #5b6670; --line: #dde2e6; --grid: #eef1f3; --bg: #f6f7f8; --warn: #b26a00; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--ink); color: #fff; padding: 10px 14px; display: flex; gap: 14px; align-items: center; }
+  header b { flex: 1; } header a { color: #cfd8df; text-decoration: none; }
+  main { max-width: 1100px; margin: 0 auto; padding: 12px 12px calc(40px + env(safe-area-inset-bottom)); display: grid; gap: 12px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  h1 { font-size: 18px; margin: 0; } .muted { color: var(--mute); font-size: 13px; }
+  .who { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-top: 2px; }
+  .who .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+  .who button.x { border: 0; background: none; color: var(--mute); padding: 0 4px; min-height: 0; font-size: 15px; cursor: pointer; }
+  .prov { background: #fff6e6; border: 1px solid #f0d49a; color: #6b4b00; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; }
+  .ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chips button, .ctl > button, .ctl select { font: inherit; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); cursor: pointer; }
+  .chips button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .ctl .sp { flex: 1; }
+  #custom[hidden] { display: none; }
+  #custom { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  #custom input { font: inherit; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; }
+  label.ck { display: inline-flex; gap: 6px; align-items: center; min-height: 38px; }
+  #readout { position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid var(--line); padding: 8px 2px; font-size: 13px; min-height: 38px; }
+  #readout .t { font-weight: 700; margin-right: 8px; } #readout .r { white-space: nowrap; margin-right: 12px; display: inline-block; }
+  .panel { margin-top: 6px; } .panel h3 { font-size: 12px; font-weight: 600; color: var(--mute); margin: 8px 0 0; text-transform: uppercase; letter-spacing: .03em; }
+  .panel h3 i { font-style: normal; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  svg { display: block; width: 100%; touch-action: pan-y; user-select: none; }
+  svg text { font: 10.5px system-ui, sans-serif; fill: var(--mute); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
+  .stats div { background: var(--bg); border-radius: 8px; padding: 8px 10px; } .stats b { display: block; font-size: 16px; }
+  .stats span { font-size: 11px; color: var(--mute); text-transform: uppercase; letter-spacing: .03em; }
+  .stats small { color: var(--mute); }
+  .empty { padding: 30px 0; text-align: center; color: var(--mute); }
+</style>
+</head>
+<body>
+<header><b>Station history</b><a href="/">Map</a></header>
+<main>
+  <section>
+    <h1 id="title">Loading…</h1>
+    <div class="who" id="who"></div>
+    <div class="prov" id="prov" hidden style="margin-top:8px">Crew station data: provisional and not quality-controlled. Siting, sensor height and calibration vary.</div>
+  </section>
+  <section>
+    <div class="ctl">
+      <div class="chips" id="chips">
+        <button data-r="24h">24 h</button><button data-r="3d">3 days</button><button data-r="7d">7 days</button><button data-r="30d">30 days</button><button data-r="custom">Custom</button>
+      </div>
+      <span class="sp"></span>
+      <label class="ck" id="fc-l" hidden><input type="checkbox" id="fc" checked> Forecast</label>
+      <select id="cmp"><option value="">+ Compare…</option></select>
+      <button id="csv">Download CSV</button>
+    </div>
+    <div id="custom" hidden>
+      <input type="datetime-local" id="c-from"> to <input type="datetime-local" id="c-to">
+      <button id="c-go" class="on" style="font:inherit;min-height:38px;padding:0 12px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:#fff">Show</button>
+    </div>
+    <div class="stats" id="stats"></div>
+  </section>
+  <section>
+    <div id="readout"><span class="muted">Touch or hover a chart to read values.</span></div>
+    <div id="charts"></div>
+    <p class="muted" id="note"></p>
+  </section>
+</main>
+<script src="/static/station.js"></script>
+</body>
+</html>

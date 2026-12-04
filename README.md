@@ -31,6 +31,17 @@ The **Basemap** setting picks the map underneath. The choices are Esri's **Dark 
 
 The **Layer** list has a *Satellite (GOES)* group with **Natural colour**: the latest GOES 1 km image from ECCC GeoMet (WMS), new every 10 minutes. In it land is green-brown, water clouds are white, ice clouds and snow are cyan, and smoke is a grey-tan haze. The image is blank at night. The map uses GOES-West when it's centred west of 105° W, where that satellite sees at a much better angle, and GOES-East elsewhere. The date picker is greyed out while it's showing, and wind streaks turn white over it. The server only looks up each layer's latest image time ([goes.py](goes.py), cached 5 minutes); the browser fetches the images from GeoMet directly.
 
+## Lightning
+
+[lightning.py](lightning.py) ingests ECCC's Canadian Lightning Detection Network grids from the MSC Datamart (`{YYYYMMDD}T{HHmm}Z_MSC_Lightning_2.5km.tif`, one per 10 minutes, 24 h kept), checking every 2 minutes. Each file is flash density (cloud-to-ground and in-cloud) per 2.5 km cell, normalised by cell area and period, so flashes ≈ density × cell area × 10 min. ECCC doesn't document the grid's projection; rasterio reads it from the file.
+
+- **Map (Fires → Lightning):** every cell with flashes in the last 10 min, hour, 3 h or 24 h, as circles sized by flashes and coloured by age; hover for the count and period. Served as data (`/api/lightning?minutes=…&bbox=…`), not map images.
+- **Log:** every cell inside or within `FW_LTG_NEAR_KM` (default 25 km) of an area's box is kept for good in `data/lightning.db`, for holdover-fire checks and the season review. `/api/lightning/area/<id>?hours=…` gives totals, nearest and last strike and each period; `/api/lightning/area/<id>.csv?days=…` every logged cell.
+- **Notifications:** `FW_LTG_PUSH=1` pushes new lightning inside or near an area to its subscribers, at most once an hour per area.
+- **/review** adds lightning days (inside the box, and near) per base and a daily flash chart.
+
+`FW_LIGHTNING=0` turns it off. ([product](https://eccc-msc.github.io/open-data/msc-data/lightning/readme_lightning_en/))
+
 ## Wind and precipitation (RDPS)
 
 **Wind** (Off, Particles, Arrows) draws ECCC's RDPS 10 m wind over the map: animated streaks that flow with the wind (faster is darker and heavier, red above about 55 km/h; white over the satellite image), or arrows pointing downwind.
@@ -60,6 +71,15 @@ The **Layer** list has two snow depth layers from ECCC's MSC GeoMet map service 
 - **Snow depth forecast (HRDPS):** `HRDPS.CONTINENTAL_SD`, hourly, about 48 hours ahead, starting from the CaLDAS analysis and adding new snowfall and melt. It follows the hour on the wind/precip bar when that's open, otherwise the hour nearest now. ([product](https://eccc-msc.github.io/open-data/msc-data/nwp_hrdps/readme_hrdps_en/))
 
 Both use GeoMet's `SNOWDEPTH` style and legend. If a layer's newest model run is more than 18 hours old, the legend says ECCC hasn't updated it. Data Source: Environment and Climate Change Canada ([licence](https://eccc-msc.github.io/open-data/licence/readme_en/)).
+
+## Season review (/review)
+
+Two background logs, kept in `data/` for reviewing a season (1 Aug – 31 Jul) base by base:
+
+- **Snow** ([snowdepth.py](snowdepth.py) `SnowLog`, `data/snow.db`): every 3 hours, for each area in `aois.json`, the area's mean and deepest snow depth, the % of the area under 1 cm or more and the cell count from every CaLDAS analysis in GeoMet's window not yet logged (so an outage only loses analyses older than the window), from the HRDPS hour nearest now, and the median snow depth at stations within 60 km. The earlier daily samples in `snow_history.json` are imported once as `legacy`. Summary numbers over the bbox, not the grid cells.
+- **CFFDRS** ([cffdrs_log.py](cffdrs_log.py), `data/cffdrs.db`): CWFIS's daily observed noon weather and FWI System values at each base (plus the worst FWI and danger in the box), backfilled newest first to `FW_CFFDRS_FROM` (default 1 Jan of last year), 40 base-days per pass with a 2 s pause between them; the last 3 days are refetched daily. Days CWFIS has no grid (outside its season) are stored as no-data; empty fire-season days are treated as an outage and retried.
+
+`/review` shows every base's season: snow now, peak snow, snow-covered days (≥ 50 % covered), first and last cover, peak FWI, High+ danger days and peak BUI, with a sparkline; tapping a base charts its snow (each source), cover, FWI, BUI/DC and rain for the season, with a CSV of the days. `FW_SNOWLOG=0` and `FW_CFFDRSLOG=0` turn the logs off.
 
 ## Alerts and notifications
 

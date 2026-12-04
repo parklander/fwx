@@ -11,3 +11,4 @@ eccodes
 netCDF4
 pillow
 contourpy
+rasterio

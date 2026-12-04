@@ -22,8 +22,10 @@ from fastapi.concurrency import run_in_threadpool
 
 import alerts
 import cwfis
+import cffdrs_log
 import fires
 import goes
+import lightning
 import smoke
 import status as base_status
 import snowdepth
@@ -80,9 +82,35 @@ def _fire_push(area, hotspots):
 
 
 fire_data = fires.Fires(AOI_FILE, DATA, on_new=_fire_push)
+
+
+def _lightning_push(area, t, hit):
+    """New lightning inside or near an area -> a push to its subscribers (if FW_LTG_PUSH=1)."""
+    if os.environ.get("FW_LTG_PUSH", "0") != "1":
+        return
+    when = t.astimezone(TZ).strftime("%H:%M")
+    where = (f"{hit['inside']} inside the area" if hit["inside"] else f"nearest {hit['nearest_km']:.0f} km from the area")
+    pusher.notify_alert(area, {"name": "Lightning",
+                               "text": f"About {hit['flashes']} flash{'es' if hit['flashes'] != 1 else ''} within "
+                                       f"{lightning.NEAR_KM:.0f} km in the 10 min to {when}, {where}. "
+                                       f"Watch for holdover fires over the next few days."})
+
+
+ltg = lightning.Lightning(DATA / "lightning.db", _aoi_list, on_near=_lightning_push)
 usage_log = usage_mod.Usage(DATA)
 obs_data = obs_mod.Obs()  # current station observations: ECCC (Canada) and Manitoba's fire weather network
 DATA.mkdir(parents=True, exist_ok=True)
+
+
+def _area_centre(area):
+    b = area.get("bbox")
+    return ((b[1] + b[3]) / 2, (b[0] + b[2]) / 2) if b else (area["lat"], area["lon"])
+
+
+# logs kept for season review (/review): modelled snow on the ground every 3 h, CWFIS daily obs back to FW_CFFDRS_FROM
+snow_log = snowdepth.SnowLog(DATA / "snow.db", _aoi_list, lambda a: obs_data.snow_near(*_area_centre(a)),
+                             legacy_file=DATA / "snow_history.json")
+fire_log = cffdrs_log.CffdrsLog(DATA / "cffdrs.db", _aoi_list, today)
 
 
 def _new_station_notice(group, s, gateway):
@@ -138,6 +166,12 @@ async def lifespan(app):
         health.add("BlueSky smoke", health_mod.smoke_check(bluesky, seasonal=True))
     if os.environ.get("FW_OBS", "1") != "0":
         threading.Thread(target=obs_data.loop, args=(_stop,), name="obs", daemon=True).start()
+    if os.environ.get("FW_LIGHTNING", "1") != "0":
+        threading.Thread(target=ltg.loop, args=(_stop,), name="lightning", daemon=True).start()
+    if os.environ.get("FW_SNOWLOG", "1") != "0":
+        threading.Thread(target=snow_log.loop, args=(_stop,), name="snowlog", daemon=True).start()
+    if os.environ.get("FW_CFFDRSLOG", "1") != "0":
+        threading.Thread(target=fire_log.loop, args=(_stop,), name="cffdrslog", daemon=True).start()
     if os.environ.get("FW_REPORT", "1") != "0":
         threading.Thread(target=weekly.loop, args=(_stop,), name="report", daemon=True).start()
     if os.environ.get("FW_HEALTH", "1") != "0":
@@ -176,6 +210,33 @@ async def layers():
     except Exception as e:
         log.warning("layer list failed: %s", e)
         raise HTTPException(502, "CWFIS isn't answering right now")
+
+
+@app.get("/api/lightning")
+def lightning_cells(minutes: int = Query(60, ge=10, le=1440),
+                    bbox: str | None = Query(None, pattern=r"^-?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+$")):
+    """CLDN lightning, every 2.5 km cell with flashes in the last `minutes` (10-minute periods, up to 24 h):
+    [lon, lat, flashes, minutes older than the newest period]. bbox=w,s,e,n limits it to the view."""
+    b = tuple(float(v) for v in bbox.split(",")) if bbox else None
+    return {**ltg.cells(minutes, b), "status": ltg.status(), "near_km": lightning.NEAR_KM}
+
+
+@app.get("/api/lightning/area/{aoi}.csv")
+def lightning_area_csv(aoi: str, days: int = Query(30, ge=1, le=3660)):
+    """Every logged lightning cell inside or within NEAR_KM of the area's box over the last `days`."""
+    find_area(aoi)
+    t1 = datetime.now(timezone.utc)
+    rows = ltg.log_rows(aoi, t1 - timedelta(days=days), t1)
+    text = "period_end_utc,lon,lat,flashes,km_from_area\n" + "".join(f"{r['t']},{r['lon']},{r['lat']},{r['n']},{r['km']}\n" for r in rows)
+    return Response(text, media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="fwx-{aoi}-lightning-{days}d.csv"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/lightning/area/{aoi}")
+def lightning_area(aoi: str, hours: int = Query(24, ge=1, le=24 * 400)):
+    """Lightning logged inside and near an area: totals, nearest, last strike, and flashes per 10-minute period."""
+    find_area(aoi)
+    return ltg.area(aoi, hours)
 
 
 @app.get("/api/goes")
@@ -273,10 +334,8 @@ def _status(area, force_season=None):
 
 
 def _area_snow(area):
-    b = area.get("bbox")
-    lat, lon = ((b[1] + b[3]) / 2, (b[0] + b[2]) / 2) if b else (area["lat"], area["lon"])
     try:
-        return snowdepth.area_snow(area, obs_data.snow_near(lat, lon))
+        return snowdepth.area_snow(area, obs_data.snow_near(*_area_centre(area)))
     except Exception as e:
         log.warning("snow cover for %s: %s", area["id"], e)
         return None
@@ -729,6 +788,97 @@ def crew_history_csv(ids: str, frm: str | None = Query(None, alias="from"), to: 
     name = f"fwx-stations-{t0:%Y%m%d-%H%M}-{t1:%Y%m%d-%H%M}.csv"
     return Response(text, media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Rows": str(n), "Cache-Control": "no-store"})
+
+
+# ---- season review: logged snow on the ground and CWFIS daily obs, per area and season (1 Aug - 31 Jul) ------
+
+def _season(season):
+    y = season if season is not None else snowdepth.season_of(today())
+    d0, d1 = snowdepth.season_range(y)
+    return y, d0, min(d1, today())
+
+
+def _seasons():
+    ys = set(snow_log.seasons()) | {snowdepth.season_of(today())}
+    for c in fire_log.coverage().values():
+        if c["first"]:
+            ys |= set(range(snowdepth.season_of(date.fromisoformat(c["first"])),
+                            snowdepth.season_of(date.fromisoformat(c["last"])) + 1))
+    return sorted(ys, reverse=True)
+
+
+def _ltg_summary(days):
+    return {"days_inside": sum(1 for d in days if d[1]), "days_near": len(days), "inside": sum(d[1] for d in days),
+            "near": sum(d[2] for d in days), "last": days[-1][0] if days else None,
+            "last_inside": next((d[0] for d in reversed(days) if d[1]), None)}
+
+
+@app.get("/api/review")
+def review(season: int | None = Query(None, ge=2000, le=2100)):
+    """Every area's snow and fire-weather numbers for a season, plus each one's daily snow (best estimate)
+    and FWI for the overview sparklines."""
+    y, d0, d1 = _season(season)
+    areas = _aoi_list()
+    ids = [a["id"] for a in areas]
+    snow, fire = snow_log.daily(ids, d0, d1), fire_log.daily(ids, d0, d1)
+    bolts = ltg.daily(ids, d0, d1)
+    out = []
+    for a in areas:
+        best = snowdepth.best_daily(snow[a["id"]])
+        out.append({"id": a["id"], "name": a["name"], "prov": a.get("prov"),
+                    "snow": snowdepth.summarize(best, d0, d1), "fire": cffdrs_log.summarize(fire[a["id"]]),
+                    "lightning": _ltg_summary(bolts[a["id"]]),
+                    "spark": {"snow": [[r[0], r[1]] for r in best], "fwi": [[r["date"], r["fwi"]] for r in fire[a["id"]]]}})
+    return {"season": y, "seasons": _seasons(), "from": d0.isoformat(), "to": d1.isoformat(), "areas": out,
+            "covered_day_pct": snowdepth.COVERED_DAY_PCT, "near_km": lightning.NEAR_KM, "cover_cm": snowdepth.COVER_CM,
+            "logging": {"snow": snow_log.last, "cffdrs": fire_log.state, "cffdrs_coverage": fire_log.coverage()}}
+
+
+@app.get("/api/review/{aoi}.csv")
+def review_area_csv(aoi: str, season: int | None = Query(None, ge=2000, le=2100)):
+    """One row per day of the season: snow (best estimate and each source) and the CWFIS obs."""
+    import csv, io
+    area = find_area(aoi)
+    y, d0, d1 = _season(season)
+    snow = snow_log.daily([aoi], d0, d1)[aoi]
+    fire = {r["date"]: r for r in fire_log.daily([aoi], d0, d1)[aoi]}
+    best = {r[0]: r for r in snowdepth.best_daily(snow)}
+    src = {k: {r[0]: r for r in v} for k, v in snow.items()}
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["date", "snow_mean_cm", "snow_max_cm", "snow_covered_pct", "snow_source",
+                "hrdps_mean_cm", "caldas_mean_cm", "stations_median_cm", *cffdrs_log.COLS])
+    d = d0
+    while d <= d1:
+        k = d.isoformat()
+        b, f = best.get(k), fire.get(k)
+        sv = lambda s: (src.get(s, {}).get(k) or [None, None])[1]
+        if b or f or any(src.get(s, {}).get(k) for s in ("stations",)):
+            w.writerow([k, *(b[1:5] if b else [None] * 4), sv("hrdps"), sv("caldas"), sv("stations"),
+                        *[(f or {}).get(c) for c in cffdrs_log.COLS]])
+        d += timedelta(days=1)
+    name = f"fwx-{aoi}-season-{y}-{str(y + 1)[2:]}.csv"
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/review/{aoi}")
+def review_area(aoi: str, season: int | None = Query(None, ge=2000, le=2100)):
+    """One area's season, day by day: snow from each source and the best estimate, and the CWFIS obs."""
+    area = find_area(aoi)
+    y, d0, d1 = _season(season)
+    snow = snow_log.daily([aoi], d0, d1)[aoi]
+    fire = fire_log.daily([aoi], d0, d1)[aoi]
+    best = snowdepth.best_daily(snow)
+    bolts = ltg.daily([aoi], d0, d1)[aoi]
+    return {"id": aoi, "lightning": bolts, "lightning_summary": _ltg_summary(bolts), "near_km": lightning.NEAR_KM, "name": area["name"], "season": y, "from": d0.isoformat(), "to": d1.isoformat(),
+            "snow": snow, "best": best, "fire": fire,
+            "snow_summary": snowdepth.summarize(best, d0, d1), "fire_summary": cffdrs_log.summarize(fire)}
+
+
+@app.get("/review")
+def review_page():
+    return FileResponse(ROOT / "static" / "review.html", media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/station")

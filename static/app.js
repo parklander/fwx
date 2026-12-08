@@ -1202,7 +1202,17 @@
       }
     } else {
       const named = z >= 9;  // station names only once zoomed in far enough for them to fit
-      for (const s of inView) {
+      // declutter: rank stations, then place labels best first and skip any that would overlap one already placed.
+      // Fire weather networks first (crew, then Manitoba), then ECCC; fresh before late before stale; with wind before without.
+      // Skipped stations are left off; zooming in brings them back. Stale stations rank below every live one.
+      const rank = (s) => ({ CREW: 300, MB: 200 }[s.src] || 100) - (obsAge(s.t) > stale ? 1000 : obsAge(s.t) > 20 ? 10 : 0) + (s.ws != null ? 5 : 0);
+      const W = named ? 118 : 74, H = named ? 54 : 42, placed = [], shown = [];
+      for (const s of [...inView].sort((a, c) => rank(c) - rank(a) || (a.id < c.id ? -1 : 1))) {
+        const p = map.latLngToLayerPoint([s.lat, s.lon]), box = [p.x - 14, p.y - H / 2, p.x + W, p.y + H / 2];
+        if (placed.some((o) => box[0] < o[2] && o[0] < box[2] && box[1] < o[3] && o[1] < box[3])) continue;
+        placed.push(box); shown.push(s);
+      }
+      for (const s of shown) {
         const age = obsAge(s.t), old = age > stale;
         const fresh = age <= 20 ? "live" : old ? "dead" : "late";
         // RH amber under 30 %, red under 20 % or at crossover (RH at or below temperature)

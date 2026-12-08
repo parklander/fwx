@@ -307,13 +307,30 @@ body.settings-open #controls { display: block; }
 #controls .fblink { margin: 0 0 8px; }
 .obsnow { font-size: 13px; background: #f1f5f8; border-left: 3px solid #2f6fd6; padding: 5px 8px; margin: 0 0 6px; border-radius: 3px; }
 .obsnow .s { font-size: 12px; color: #4a535b; }
-.obs-ic { pointer-events: auto; }
-.obs-ic .a { position: absolute; left: 0; top: 0; width: 22px; height: 22px; font: 700 18px/22px system-ui, sans-serif; text-align: center;
-  text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
-.obs-ic .l { position: absolute; left: 21px; top: 3px; white-space: nowrap; font: 600 11px/1.15 system-ui, sans-serif; color: #111;
-  background: rgba(255,255,255,.82); border-radius: 3px; padding: 0 3px; }
-.obs-ic.stale { opacity: .45; } .obs-ic.stale .a { color: #777 !important; }
-.obs-ic.crew .l { background: #fff3d6; box-shadow: 0 0 0 1px #e0a12b; }
+/* station labels: a 0x0 icon pinned on the station, dot and wind chevron centred on it, data pill to the right */
+.obs-ic { pointer-events: auto; overflow: visible !important; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.obs-ic .an { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; pointer-events: none; }
+.obs-ic .an i { position: absolute; left: 10.5px; top: 10.5px; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%;
+  background: #f8fafc; border: 1.5px solid #0f172a; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+.obs-ic .w { position: absolute; inset: 0; }
+.obs-ic .p { position: absolute; left: 17px; top: 0; transform: translateY(-50%); display: flex; flex-direction: column; gap: 1px;
+  padding: 3px 6px; border-radius: 6px; background: rgba(18,22,28,.88); border: 1px solid rgba(255,255,255,.16);
+  box-shadow: 0 3px 10px rgba(0,0,0,.45); white-space: nowrap; font-variant-numeric: tabular-nums; line-height: 1.15; cursor: pointer; }
+.obs-ic .p:hover { background: rgba(24,30,38,.96); border-color: rgba(255,255,255,.35); }
+.obs-ic .h { display: flex; align-items: center; gap: 4px;
+  font-size: 9px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #94a3b8; }
+.obs-ic .h span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.obs-ic s { flex: none; width: 5px; height: 5px; border-radius: 50%; text-decoration: none; }
+.obs-ic s.live { background: #22c55e; box-shadow: 0 0 4px rgba(34,197,94,.6); } .obs-ic s.late { background: #f59e0b; } .obs-ic s.dead { background: #64748b; }
+.obs-ic .tr { display: flex; align-items: center; gap: 5px; }
+.obs-ic .tr b { font-size: 13px; font-weight: 700; color: #fff; }
+.obs-ic .tr span { font-size: 11px; font-weight: 600; color: #cbd5e1; }
+.obs-ic .tr span.warn { color: #fbbf24; } .obs-ic .tr span.crit { color: #f87171; }
+.obs-ic .wr { font-size: 10.5px; font-weight: 500; color: #94a3b8; }
+.obs-ic .wr b { margin-left: 2px; font-weight: 600; color: #cbd5e1; } .obs-ic .wr b.hi { color: #fb923c; }
+.obs-ic.stale .p { opacity: .72; border-style: dashed; }
+.obs-ic.crew .p { border-color: #e0a12b; box-shadow: 0 0 0 1px rgba(224,161,43,.5), 0 3px 10px rgba(0,0,0,.45); }
+@media (pointer: coarse) { .obs-ic .p { padding: 4px 8px; } }
 #controls .obsnet { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 4px; }
 #controls .obsnet[hidden] { display: none; }
 #controls .obsnet label { justify-content: flex-start; gap: 5px; margin: 0; }

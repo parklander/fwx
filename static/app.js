@@ -6,7 +6,7 @@
   const iso = (d) => d.toISOString().slice(0, 10);
   const today = iso(new Date(Date.now() - new Date().getTimezoneOffset() * 60000));
   const prefs = (() => { try { return JSON.parse(localStorage.getItem("cwfis-prefs") || "{}"); } catch (_) { return {}; } })();
-  const layerState = () => ({ layer: $("layer").value, wind: $("wind").value, precip: $("precip").value, mslp: $("mslp").value, basemap: $("basemap").value, fires: $("fires").value, repfires: $("repfires").value, smoke: $("smoke").value, obs: $("obs").value, obsnet: $("obsnet").dataset.ready ? obsNets().join(",") : (prefs.obsnet ?? "ECCC,MB,CREW") });
+  const layerState = () => ({ layer: $("layer").value, wind: $("wind").value, precip: $("precip").value, mslp: $("mslp").value, basemap: $("basemap").value, fires: $("fires").value, repfires: $("repfires").value, ltg: $("ltg").value, smoke: $("smoke").value, obs: $("obs").value, obsnet: $("obsnet").dataset.ready ? obsNets().join(",") : (prefs.obsnet ?? "ECCC,MB,CREW") });
   // usage beacon: page, base and layers on, for the admin page (see /about); never blocks anything
   const TRK = window.FWXTrack || { init() {}, send() {}, act() {}, feedback() {} };
   TRK.init("main", () => {
@@ -220,7 +220,7 @@
   }
 
   let wms = null, satWms = null, snowWms = null, GOES = null;
-  const lgSync = () => { $("legend").hidden = $("lg-main").hidden && $("lg-snow").hidden; };
+  const lgSync = () => { $("legend").hidden = $("lg-main").hidden && $("lg-snow").hidden && $("lg-ltg").hidden; };
   async function loadGoes() {
     try { GOES = await (await fetch("/api/goes")).json(); } catch (_) { return; }
     showSatBase();
@@ -1097,6 +1097,49 @@
   $("repfires").onchange = () => { save(); loadReported(); if (window.matchMedia("(max-width: 700px)").matches) closeSettings(); };
   setInterval(() => { if ($("fires").value !== "off") loadHotspots(true); }, 15 * 60e3);
   setInterval(() => { if ($("repfires").value !== "off") loadReported(); }, 30 * 60e3);
+
+  // ---- lightning: CLDN flash counts per 2.5 km cell from the server (lightning.py), drawn as circles ----
+  // size by flashes in the 10-min period, colour by age (newest white-yellow, then orange, red, dark red)
+  const LTG_AGE = [[10, "#fff3a0"], [30, "#ffb000"], [60, "#ff5a1f"], [180, "#d7191c"], [1e9, "#7a1010"]];
+  const ltgColour = (age) => LTG_AGE.find(([m]) => age < m)[1];
+  const ltgLayer = L.layerGroup(), ltgCanvas = L.canvas({ padding: 0.3 });
+  let ltgReq = 0;
+  async function loadLightning() {
+    const mins = $("ltg").value;
+    if (mins === "off") { map.removeLayer(ltgLayer); ltgLayer.clearLayers(); $("lg-ltg").hidden = true; lgSync(); return; }
+    const my = ++ltgReq, b = map.getBounds().pad(0.2);
+    const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(3)).join(",");
+    let D;
+    try { D = await (await fetch(`/api/lightning?minutes=${mins}&bbox=${bbox}`, { cache: "no-store" })).json(); } catch (_) { D = null; }
+    if (my !== ltgReq || $("ltg").value === "off") return;
+    ltgLayer.clearLayers();
+    const hm = (iso) => new Date(iso).toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+    const end = D?.latest ? Date.parse(D.latest) : null;
+    for (const [lon, lat, n, age] of D?.cells || []) {  // oldest first, so the newest draw on top
+      const t1 = end - age * 60e3, t0 = t1 - 10 * 60e3;
+      L.circleMarker([lat, lon], { renderer: ltgCanvas, radius: 3 + 2.2 * Math.sqrt(n), weight: 1, color: "#1d2329",
+        fillColor: ltgColour(age), fillOpacity: age < 60 ? 0.9 : 0.6, opacity: age < 60 ? 0.8 : 0.4, pane: "fires" })
+        .bindTooltip(`⚡ ≈${n} flash${n === 1 ? "" : "es"} · ${hm(new Date(t0).toISOString())}–${hm(new Date(t1).toISOString())}${age ? ` (${age + 10} min before the latest)` : " (latest)"}`)
+        .addTo(ltgLayer);
+    }
+    ltgLayer.addTo(map);
+    const span = { 10: "the latest 10 min", 60: "the last hour", 180: "the last 3 h", 1440: "the last 24 h" }[mins];
+    const age = end ? Math.round((Date.now() - end) / 60e3) : null;
+    $("ltg-key").innerHTML = LTG_AGE.map(([m, c], i) => [m, c, i ? LTG_AGE[i - 1][0] : 0]).filter(([, , lo]) => lo < +mins)
+      .map(([m, c, lo]) => `<span><i style="background:${c}"></i>${lo ? `${lo < 60 ? lo + " min" : lo / 60 + " h"}–${m === 1e9 ? "24 h" : m < 60 ? m + " min" : m / 60 + " h"} old` : "newest 10 min"}</span>`).join("");
+    $("ltg-date").innerHTML = !D ? "Couldn't load lightning." : !end ? "Waiting for the first lightning file from ECCC…"
+      : `<b>${D.flashes ? `≈${D.flashes} flashes` : "No lightning"}</b> in view, ${span} to ${hm(D.latest)}.`
+        + ` Circle size: flashes per 2.5 km cell in 10 min; hover for counts.`
+        + (age > 30 ? `<br><b>Latest file is ${age} min old: ECCC may not be updating it.</b>` : "")
+        + `<br>CLDN detects nearly all cloud-to-ground flashes, fewer in-cloud ones.`;
+    $("lg-ltg").hidden = false; lgSync();
+  }
+  $("ltg").value = ["10", "60", "180", "1440"].includes(prefs.ltg) ? prefs.ltg : "off";
+  $("ltg").onchange = () => { save(); loadLightning(); if (window.matchMedia("(max-width: 700px)").matches) closeSettings(); };
+  let ltgMove = null;
+  map.on("moveend", () => { if ($("ltg").value !== "off") { clearTimeout(ltgMove); ltgMove = setTimeout(loadLightning, 400); } });
+  setInterval(() => { if ($("ltg").value !== "off") loadLightning(); }, 2 * 60e3);
+  loadLightning();
   loadHotspots(true); loadReported();
 
   // ---- station observations: ECCC (Canada) and Manitoba's fire weather network, latest reading each ----------

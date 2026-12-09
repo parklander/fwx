@@ -120,7 +120,7 @@
       .bindTooltip(a.name, { permanent: true, interactive: true, direction: "right", offset: [6, 0], className: "aoi-label" });
     g.on("click", () => { $("aoi").value = a.id; $("aoi").onchange(); });
     // a label hidden to avoid overlap shows while the pointer is on its dot or box
-    g.on("mouseover", () => g.eachLayer((x) => {
+    g.on("mouseover", () => a.id === $("aoi").value && document.querySelector(".base-card") ? null : g.eachLayer((x) => {
       const el = x.getTooltip?.()?.getElement();
       if (el) { el.style.visibility = "visible"; el.style.zIndex = 1000; }
     }));
@@ -140,6 +140,9 @@
       let el = null;
       shapes[id].eachLayer((x) => { el = x.getTooltip?.()?.getElement() || el; });
       if (!el) continue;
+      // the selected base's forecast card replaces its label and claims its space first
+      const card = id === sel && document.querySelector(".base-card .p");
+      if (card) { el.style.visibility = "hidden"; shown.push(card.getBoundingClientRect()); continue; }
       el.style.visibility = "visible";
       el.style.marginLeft = "";
       const hits = (r) => shown.some((o) => r.left < o.right + 2 && r.right > o.left - 2 && r.top < o.bottom + 1 && r.bottom > o.top - 1);
@@ -447,6 +450,7 @@
         if (list.length) el.classList.add(`lvl-${worst(list)}`);
       }
     });
+    document.dispatchEvent(new Event("fwx-hour"));  // the base card shows ⚠ too
     declutter();
   }
 
@@ -805,6 +809,7 @@
   async function showRdps() {
     const mode = $("wind").value, pOn = precipOn(), sOn = smokeOn() || snowFc() || mslpOn();
     $("windbar").hidden = mode === "off" && !pOn && !sOn;
+    document.dispatchEvent(new Event("fwx-hour"));  // the base forecast card follows the hour bar
     $("wb-pk").hidden = !pOn;
     $("wb-wk").hidden = mode !== "arrows";
     if (mode === "arrows") drawWindKey();
@@ -1263,6 +1268,64 @@
     $("obsnet").dataset.ready = "1";
   }
   loadObs();
+
+  // ---- selected base: forecast card (ECCC GEM via Open-Meteo, hourly) following the hour bar ----------
+  // Replaces the base's orange label. Same look as the station labels, with an orange border and the model
+  // credited quietly at the end of the last line. Live stations dim while the hour bar is more than an hour from now.
+  map.createPane("basecard");
+  map.getPane("basecard").style.zIndex = 470;  // over the stations, under popups
+  let BW = null, BW_id = null, bwTimer = null, cardMarker = null;
+  const barT = () => {  // the hour bar's hour when it's showing, otherwise now
+    const h = !$("windbar").hidden ? barHour() : null;
+    return h ? h.t.getTime() : Date.now();
+  };
+  async function loadBaseWx() {
+    const id = $("aoi").value;
+    clearTimeout(bwTimer);
+    bwTimer = setTimeout(loadBaseWx, 30 * 60e3);
+    drawBaseCard();  // drops the old base's card while the new one loads
+    if (!byId[id]) return;
+    try {
+      const j = await (await fetch(`/api/area/${encodeURIComponent(id)}`)).json();
+      if ($("aoi").value !== id) return;  // changed base while loading
+      BW = j.weather?.hourly?.t_utc ? j.weather : null; BW_id = id;
+    } catch (_) { BW = null; }
+    drawBaseCard();
+  }
+  function drawBaseCard() {
+    const id = $("aoi").value, a = byId[id], T = barT();
+    map.getPane("obs").classList.toggle("obs-dim", Math.abs(T - Date.now()) > 3600e3);
+    if (cardMarker) { map.removeLayer(cardMarker); cardMarker = null; }
+    const h = BW && BW_id === id ? BW.hourly : null;
+    // the forecast hour holding T (Open-Meteo hours are on the hour); none past the forecast's end
+    const k = h ? h.t_utc.findLastIndex((t) => t <= T + 60e3) : -1;
+    if (!a || k < 0 || T - h.t_utc[k] > 3600e3 || h.temp[k] == null) { declutter(); return; }
+    const v = (key) => h[key][k];
+    const temp = v("temp"), rh = v("rh"), ws = v("ws"), wd = v("wd"), gust = v("gust"), pr = v("precip"), sn = v("snow");
+    const rhc = rh == null ? "" : rh < 20 || (temp != null && rh <= temp) ? " crit" : rh < 30 ? " warn" : "";
+    const arrow = wd != null && ws != null && ws >= 1
+      ? `<svg class="w" viewBox="0 0 28 28" style="transform:rotate(${(wd + 180) % 360}deg)"><path d="M14 .5 18.5 8 14 6.2 9.5 8Z" fill="${obsCol(ws)}" stroke="#0f172a" stroke-width=".8" stroke-linejoin="round"/></svg>` : "";
+    const wind = ws == null ? "" : ws < 1 ? "calm"
+      : `${wd != null ? OBS_COMPASS[Math.round(wd / 22.5) % 16] + " " : ""}${obsVal(ws)}${gust != null ? `<b class="${gust >= 30 ? "hi" : ""}">G${obsVal(gust)}</b>` : ""} km/h`;
+    // snow when the model has any, otherwise rain; only when there is some
+    const wet = sn != null && sn >= 0.1 ? `❄ ${sn.toFixed(1)} cm snow` : pr != null && pr >= 0.1 ? `💧 ${pr.toFixed(1)} mm` : "";
+    // the model credit sits quietly at the end of the last line, like an attribution
+    const src = `<small class="src">GEM</small>`;
+    const al = (ALERTS?.areas || []).find((x) => x.id === id)?.alerts || [];
+    const when = new Date(h.t_utc[k]).toLocaleString("en-CA", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+    const html = `<div class="an"><i></i>${arrow}</div><div class="p" title="ECCC GEM forecast via Open-Meteo, ${esc(when)}">
+      <div class="h"><span>${al.length ? "⚠ " : ""}${esc(a.name)}</span></div>
+      <div class="tr"><b>${obsVal(temp, "°")}</b><span class="${rhc}">${obsVal(rh, "%")}</span><small>${esc(when)}</small></div>
+      <div class="wr"><span>${wind}</span>${wet ? "" : src}</div>${wet ? `<div class="pr"><span>${wet}</span>${src}</div>` : ""}</div>`;
+    cardMarker = L.marker([a.lat, a.lon], { pane: "basecard", keyboard: false, title: `${a.name}: forecast for ${when}`,
+      icon: L.divIcon({ className: `obs-ic base-card${al.length ? ` alert lvl-${worst(al)}` : ""}${BW.stale ? " stale-fc" : ""}`, html, iconSize: [0, 0], iconAnchor: [0, 0] }) })
+      .on("click", () => openPanel()).addTo(map);
+    declutter();
+  }
+  document.addEventListener("fwx-hour", drawBaseCard);
+  const aoiChanged = $("aoi").onchange;  // also called directly when an area is clicked on the map
+  $("aoi").onchange = () => { aoiChanged(); loadBaseWx(); };
+  loadBaseWx();
 
   $("wind").value = ["particles", "arrows"].includes(prefs.wind) ? prefs.wind : "off";
   $("precip").value = ["on", "snow", "caldas", "hrdps"].includes(prefs.precip) ? prefs.precip : "off";

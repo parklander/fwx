@@ -19,7 +19,7 @@ log = logging.getLogger("wxpoint")
 
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 MODEL = "gem_seamless"  # ECCC: HRDPS near term, then RDPS, then GDPS
-HOURLY = ["temperature_2m", "relative_humidity_2m", "precipitation", "wind_speed_10m",
+HOURLY = ["temperature_2m", "relative_humidity_2m", "precipitation", "snowfall", "wind_speed_10m",
           "wind_direction_10m", "wind_gusts_10m", "weather_code"]
 DAILY = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "sunrise", "sunset"]
 
@@ -281,15 +281,32 @@ def hourly_fire(times, temp, rh, ws, rain, cwfis_rows):
     return out_f, out_i, out_w, times[start]
 
 
+def _utc_ms(times, zone, om_offset):
+    """Open-Meteo's local hour strings as UTC epoch ms. Uses the zone's rules (so a DST change inside the
+    forecast lands right), shifted to Open-Meteo's own current offset if this machine's time zone data
+    disagrees with it (an out-of-date tzdata after a province changes its clocks)."""
+    out = [datetime.fromisoformat(t).replace(tzinfo=zone).timestamp() for t in times]
+    if om_offset is not None:
+        mine = datetime.now(zone).utcoffset().total_seconds()
+        out = [x + (mine - om_offset) for x in out]
+    return [int(x * 1000) for x in out]
+
+
 def area_weather(area, cwfis_rows):
     om, fetched, problem = point(area["lat"], area["lon"])
     h = om["hourly"]
     times = h["time"]
     ffmc, isi_h, fwi_h, start = hourly_fire(times, h["temperature_2m"], h["relative_humidity_2m"],
                                             h["wind_speed_10m"], h["precipitation"], cwfis_rows)
+    tz = om.get("timezone") or "UTC"
+    zone = ZoneInfo(tz)
     hourly = {"time": times, "temp": h["temperature_2m"], "rh": h["relative_humidity_2m"],
               "precip": h["precipitation"], "ws": h["wind_speed_10m"], "wd": h["wind_direction_10m"],
-              "gust": h["wind_gusts_10m"], "code": h["weather_code"], "ffmc": ffmc, "isi": isi_h, "fwi": fwi_h}
+              "gust": h["wind_gusts_10m"], "code": h["weather_code"], "ffmc": ffmc, "isi": isi_h, "fwi": fwi_h,
+              # snowfall (cm) is missing from forecasts cached before it was requested
+              "snow": h.get("snowfall") or [None] * len(times),
+              # each hour as UTC epoch ms, for lining up with the map's hour bar
+              "t_utc": _utc_ms(times, zone, om.get("utc_offset_seconds"))}
     d = om["daily"]
     daily = []
     for k, day in enumerate(d["time"]):
@@ -305,7 +322,6 @@ def area_weather(area, cwfis_rows):
             "wd": hourly["wd"][strongest] if strongest is not None else None,
             "fwi_peak": max(fws) if fws else None,
             "sunrise": d["sunrise"][k], "sunset": d["sunset"][k]})
-    tz = om.get("timezone") or "UTC"
     return {"model": "ECCC GEM via Open-Meteo", "timezone": tz, "now": datetime.now(ZoneInfo(tz)).strftime("%Y-%m-%dT%H:00"),
             "fire_start": start,
             "fetched": datetime.fromtimestamp(fetched, ZoneInfo(tz)).isoformat(timespec="minutes"),

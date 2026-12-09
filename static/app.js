@@ -1415,7 +1415,6 @@
     loadHotspots(true); loadReported(); loadLightning(); loadObs(true);
     TRK.act("mode_" + m);
     if (M.tab) {
-      try { localStorage.setItem("fwx-tab", M.tab); } catch (_) {}
       if ($("aoi").value) {
         if ($("sheet").hidden) openPanel();
         setTimeout(() => document.querySelector(`#sheet .tabs button[data-tab="${M.tab}"]`)?.click(), 0);

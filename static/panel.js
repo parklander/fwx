@@ -41,8 +41,8 @@
   let DATA = null, areaId = null, tab = "fc", range = 72, charts = [], cursor = null;
   let rxRange = 3, rxPick = null, rxEdit = false;
   try {
-    // ?tab=rx (etc.) in the link wins, e.g. from the beta page's "Burn windows"
-    tab = new URLSearchParams(location.search).get("tab") || localStorage.getItem("fwx-tab") || "fc"; range = +localStorage.getItem("fwx-range") || 72;
+    // opens on Forecast; ?tab=rx (etc.) in the link wins, e.g. from the beta page's "Burn windows"
+    tab = new URLSearchParams(location.search).get("tab") || "fc"; range = +localStorage.getItem("fwx-range") || 72;
     rxRange = +localStorage.getItem("fwx-rx-range") || 3;
   } catch (_) {}
 
@@ -87,7 +87,8 @@
     const tz = DATA.weather?.timezone, fetched = new Date(DATA.fetched);
     const ageMin = (Date.now() - fetched) / 60e3;
     const at = fetched.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz || undefined });
-    const problems = Object.values(DATA.errors || {});
+    const minor = Object.entries(DATA.errors || {}).filter(([k]) => k !== "weather").map(([, v]) => v);
+    const problems = DATA.errors?.weather ? [DATA.errors.weather] : [];
     if (DATA.refreshFailed) problems.push("refresh failed; showing the last good data");
     if (DATA.weather?.stale) {
       const wt = new Date(DATA.weather.fetched).toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz || undefined });
@@ -99,7 +100,8 @@
     if (tz) parts.push(`times are ${tzAbbr(tz)}`);
     el.className = "prov" + (stale ? " stale" : "");
     el.innerHTML = (stale ? `<b>⚠ ${ageMin > STALE_MIN ? "Out of date" : "Incomplete"}</b> · ` : "") + esc(parts.join(" · "))
-      + (problems.length ? ` · ${esc(problems.join("; "))}` : "");
+      + (problems.length ? ` · ${esc(problems.join("; "))}` : "")
+      + (minor.length ? `<span class="minor"> · ${esc(minor.join("; "))}</span>` : "");
   }
   async function load(id, quiet) {
     try {
@@ -187,9 +189,9 @@
     }
     const more = st.slice(1).map((x) => `${esc(x.name)} ${r0(x.temp)}° ${r0(x.rh)}% ${x.ws != null ? `${r0(x.ws)} km/h` : ""}`).join(" · ");
     const name = o.src === "CREW" ? `<a href="/station?ids=${encodeURIComponent(o.id)}" target="_blank" rel="noopener">${esc(o.name)}</a>` : esc(o.name);
-    return `<div class="obsnow" title="${esc(net)}"><b>Observed</b> at ${name} <span class="s">(${o.km} km ${dir(o.bearing)} · ${ago})</span>:
-      <b>${r0(o.temp)}°</b> · RH <b>${r0(o.rh)}%</b> · ${arrow(o.wd)} <b>${r0(o.ws)}</b>${o.gust != null ? ` gusting ${r0(o.gust)}` : ""} km/h
-      ${fc ? `<div class="s">${fc}</div>` : ""}${more ? `<div class="s">Nearby: ${more}</div>` : ""}</div>`;
+    const extra = (fc ? `<div class="s">${fc}</div>` : "") + (more ? `<div class="s">Nearby: ${more}</div>` : "");
+    return `<details class="obsnow" title="${esc(net)}"><summary>Now at ${name}: <b>${r0(o.temp)}°</b> · RH <b>${r0(o.rh)}%</b> · ${arrow(o.wd)} <b>${r0(o.ws)}</b>${o.gust != null ? ` G${r0(o.gust)}` : ""} km/h
+      <span class="s">· ${ago}</span></summary><div class="s">${o.km} km ${dir(o.bearing)} of the area${o.src !== "ECCC" ? ` · ${esc(net)}` : ""}</div>${extra}</details>`;
   }
 
   function forecastTab() {
@@ -208,6 +210,7 @@
         <div class="s rain">${h.precip[i] > 0 ? `${r1(h.precip[i])}` : ""}</div></div>`);
     }
     const days = w.daily.filter((d) => d.date >= DATA.today);
+    const fwiCol = days.some((d) => d.fwi_peak != null);
     const rows = days.map((d) => `<tr${d.date === DATA.today ? ' class="today"' : ""}>
       <td><b>${d.date === DATA.today ? "Today" : dayName(d.date)}</b><div class="s">${MON[dayOf(d.date).getMonth()]} ${dayOf(d.date).getDate()}</div></td>
       <td class="ic" title="${esc(wmo(d.code)[1])}">${wmo(d.code)[0]}</td>
@@ -215,13 +218,13 @@
       <td>${d.precip > 0 ? `${r1(d.precip)}<span class="s"> mm</span>` : `<span class="s">–</span>`}</td>
       <td>${arrow(d.wd)} ${r0(d.ws_max)}${d.gust_max != null ? `<span class="s">, gusts ${r0(d.gust_max)}</span>` : ""}</td>
       <td>${r0(d.rh_min)}<span class="s">%</span></td>
-      <td>${d.fwi_peak != null ? `<b>${r0(d.fwi_peak)}</b>` : "–"}</td></tr>`).join("");
+      ${fwiCol ? `<td>${d.fwi_peak != null ? `<b>${r0(d.fwi_peak)}</b>` : "–"}</td>` : ""}</tr>`).join("");
     return `${smokeLine()}<div class="units">Next 24 h · temperature °C · wind km/h · precipitation mm</div>
       <div class="hours" aria-label="Next 24 hours">${cells.join("")}</div>
-      <table class="days"><thead><tr><th>Day</th><th></th><th>High / low °C</th><th title="Total for the day, water equivalent: snow counted as melted water">Precip mm</th><th>Wind km/h</th><th>Min RH</th><th title="Highest hourly FWI calculated by FWX from this forecast; not an official CWFIS value">Peak FWI <span class="calc">calc.</span></th></tr></thead>
+      <table class="days"><thead><tr><th>Day</th><th></th><th>High / low °C</th><th title="Total for the day, water equivalent: snow counted as melted water">Precip mm</th><th>Wind km/h</th><th>Min RH</th>${fwiCol ? `<th title="Highest hourly FWI calculated by FWX from this forecast; not an official CWFIS value">Peak FWI <span class="calc">calc.</span></th>` : ""}</tr></thead>
       <tbody>${rows}</tbody></table>
-      <p class="note">${esc(w.model)}. Wind arrows point the way the wind blows. Precipitation is water equivalent: snow is counted as melted water (about 1 mm per cm of fresh snow).
-      Peak FWI is calculated by FWX from this forecast (see Fire weather), not an official CWFIS value.</p>`;
+      <details class="note"><summary>About these numbers</summary>${esc(w.model)}. Wind arrows point the way the wind blows. Precipitation is water equivalent: snow is counted as melted water (about 1 mm per cm of fresh snow).
+      Peak FWI is calculated by FWX from this forecast (see Fire weather), not an official CWFIS value.</details>`;
   }
 
   // ---- tab 2: fire weather meteograms ---------------------------------------------------------------
@@ -233,7 +236,7 @@
     const when = (iso) => new Date(iso).toLocaleString("en-CA", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz || undefined });
     const top = S.sources.slice().sort((a, b) => b.max - a.max)[0];
     const names = S.sources.map((x) => x.label).join(" and ");
-    if (top.level === "none") return `<div class="smk none">Smoke: nothing notable forecast near the ground (${esc(names)})</div>`;
+    if (top.level === "none") return "";  // nothing notable: keep the panel quiet
     const first = top.first_elevated ? ` from ${when(top.first_elevated)}` : "";
     const head = top.level === "high" ? "High smoke forecast" : top.level === "elevated" ? "Elevated smoke forecast" : "Some smoke forecast";
     return `<div class="smk ${top.level}"><b>${head}</b>${first}: PM2.5 up to ${r0(top.max)} µg/m³ near the ground, peak ${when(top.at)}

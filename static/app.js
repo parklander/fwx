@@ -1201,14 +1201,31 @@
           .bindPopup(() => obsPopup(s)).on("popupopen", () => obsHistory(s)).addTo(obsLayer);
       }
     } else {
-      for (const s of inView) {
-        const old = obsAge(s.t) > stale;
+      const named = z >= 9;  // station names only once zoomed in far enough for them to fit
+      // declutter: rank stations, then place labels best first and skip any that would overlap one already placed.
+      // Fire weather networks first (crew, then Manitoba), then ECCC; fresh before late before stale; with wind before without.
+      // Skipped stations are left off; zooming in brings them back. Stale stations rank below every live one.
+      const rank = (s) => ({ CREW: 300, MB: 200 }[s.src] || 100) - (obsAge(s.t) > stale ? 1000 : obsAge(s.t) > 20 ? 10 : 0) + (s.ws != null ? 5 : 0);
+      const W = named ? 118 : 74, H = named ? 54 : 42, placed = [], shown = [];
+      for (const s of [...inView].sort((a, c) => rank(c) - rank(a) || (a.id < c.id ? -1 : 1))) {
+        const p = map.latLngToLayerPoint([s.lat, s.lon]), box = [p.x - 14, p.y - H / 2, p.x + W, p.y + H / 2];
+        if (placed.some((o) => box[0] < o[2] && o[0] < box[2] && box[1] < o[3] && o[1] < box[3])) continue;
+        placed.push(box); shown.push(s);
+      }
+      for (const s of shown) {
+        const age = obsAge(s.t), old = age > stale;
+        const fresh = age <= 20 ? "live" : old ? "dead" : "late";
+        // RH amber under 30 %, red under 20 % or at crossover (RH at or below temperature)
+        const rhc = s.rh == null ? "" : s.rh < 20 || (s.temp != null && s.rh <= s.temp) ? " crit" : s.rh < 30 ? " warn" : "";
+        // chevron points the way the wind blows, coloured by speed like the forecast; calm or missing: dot only
         const arrow = s.wd != null && s.ws != null && s.ws >= 1
-          ? `<div class="a" style="color:${obsCol(s.ws)};transform:rotate(${(s.wd + 180) % 360}deg)">↑</div>`
-          : `<div class="a" style="color:#555">○</div>`;
-        const lab = `${obsVal(s.temp, "°")} ${obsVal(s.rh, "%")}${s.ws != null ? `<br>${obsVal(s.ws)}${s.gust != null && s.gust >= s.ws + 8 ? `G${obsVal(s.gust)}` : ""}` : ""}`;
+          ? `<svg class="w" viewBox="0 0 28 28" style="transform:rotate(${(s.wd + 180) % 360}deg)"><path d="M14 .5 18.5 8 14 6.2 9.5 8Z" stroke="#0f172a" stroke-width=".8" stroke-linejoin="round" fill="${old ? "#8a96a3" : obsCol(s.ws)}"/></svg>` : "";
+        const gusty = s.gust != null && s.ws != null && s.gust >= s.ws + 8;
+        const wind = s.ws != null ? `<div class="wr">${s.ws < 1 ? "calm" : obsVal(s.ws)}${gusty ? `<b class="${s.gust >= 30 ? "hi" : ""}">G${obsVal(s.gust)}</b>` : ""}</div>` : "";
+        const html = `<div class="an"><i></i>${arrow}</div><div class="p">${named ? `<div class="h"><s class="${fresh}"></s><span>${escF(s.name)}</span></div>` : ""}
+          <div class="tr"><b>${obsVal(s.temp, "°")}</b><span class="${rhc}">${obsVal(s.rh, "%")}</span>${named ? "" : `<s class="${fresh}"></s>`}</div>${wind}</div>`;
         L.marker([s.lat, s.lon], { pane: "obs", keyboard: false, title: s.name,
-          icon: L.divIcon({ className: `obs-ic${old ? " stale" : ""}${s.src === "CREW" ? " crew" : ""}`, html: `${arrow}<div class="l">${lab}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }) })
+          icon: L.divIcon({ className: `obs-ic${old ? " stale" : ""}${s.src === "CREW" ? " crew" : ""}`, html, iconSize: [0, 0], iconAnchor: [0, 0] }) })
           .bindPopup(() => obsPopup(s)).on("popupopen", () => obsHistory(s)).addTo(obsLayer);
       }
     }

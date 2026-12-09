@@ -331,10 +331,11 @@ body.settings-open #controls { display: block; }
 .obs-ic.stale .p { opacity: .72; border-style: dashed; }
 .obs-ic.crew .p { border-color: #e0a12b; box-shadow: 0 0 0 1px rgba(224,161,43,.5), 0 3px 10px rgba(0,0,0,.45); }
 @media (pointer: coarse) { .obs-ic .p { padding: 4px 8px; } }
-/* selected base: GEM forecast card, built on the station label (.obs-ic) with an orange border and a GEM badge */
+/* selected base: GEM forecast card, built on the station label (.obs-ic) with an orange border; model credit at the end */
 .base-card .p { border: 1.5px solid #ea580c; box-shadow: 0 0 0 1px rgba(234,88,12,.25), 0 3px 10px rgba(0,0,0,.45); }
 .base-card .h { color: #e2e8f0; font-size: 10px; }
-.base-card .h em { font-style: normal; font-size: 8px; font-weight: 700; letter-spacing: .06em; color: #fff; background: #ea580c; border-radius: 3px; padding: 1px 3px; }
+.base-card .wr, .base-card .pr { display: flex; align-items: baseline; }
+.base-card .src { margin-left: auto; padding-left: 8px; font-size: 8.5px; font-weight: 600; letter-spacing: .05em; color: #64748b; }
 .base-card.alert .h span { color: var(--lvl); filter: brightness(1.35); }
 .base-card .tr small { margin-left: auto; padding-left: 6px; font-size: 9px; font-weight: 500; color: #94a3b8; }
 .base-card .wr b { margin-left: 3px; }

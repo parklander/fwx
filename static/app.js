@@ -1270,8 +1270,8 @@
   loadObs();
 
   // ---- selected base: forecast card (ECCC GEM via Open-Meteo, hourly) following the hour bar ----------
-  // Replaces the base's orange label. Same look as the station labels, with an orange border and a GEM badge
-  // in place of the freshness dot. Live stations dim while the hour bar is more than an hour from now.
+  // Replaces the base's orange label. Same look as the station labels, with an orange border and the model
+  // credited quietly at the end of the last line. Live stations dim while the hour bar is more than an hour from now.
   map.createPane("basecard");
   map.getPane("basecard").style.zIndex = 470;  // over the stations, under popups
   let BW = null, BW_id = null, bwTimer = null, cardMarker = null;
@@ -1308,14 +1308,15 @@
     const wind = ws == null ? "" : ws < 1 ? "calm"
       : `${wd != null ? OBS_COMPASS[Math.round(wd / 22.5) % 16] + " " : ""}${obsVal(ws)}${gust != null ? `<b class="${gust >= 30 ? "hi" : ""}">G${obsVal(gust)}</b>` : ""} km/h`;
     // snow when the model has any, otherwise rain; only when there is some
-    const wet = sn != null && sn >= 0.1 ? `<div class="pr">❄ ${sn.toFixed(1)} cm snow</div>`
-      : pr != null && pr >= 0.1 ? `<div class="pr">💧 ${pr.toFixed(1)} mm</div>` : "";
+    const wet = sn != null && sn >= 0.1 ? `❄ ${sn.toFixed(1)} cm snow` : pr != null && pr >= 0.1 ? `💧 ${pr.toFixed(1)} mm` : "";
+    // the model credit sits quietly at the end of the last line, like an attribution
+    const src = `<small class="src">GEM</small>`;
     const al = (ALERTS?.areas || []).find((x) => x.id === id)?.alerts || [];
     const when = new Date(h.t_utc[k]).toLocaleString("en-CA", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
     const html = `<div class="an"><i></i>${arrow}</div><div class="p" title="ECCC GEM forecast via Open-Meteo, ${esc(when)}">
-      <div class="h"><em>GEM</em><span>${al.length ? "⚠ " : ""}${esc(a.name)}</span></div>
+      <div class="h"><span>${al.length ? "⚠ " : ""}${esc(a.name)}</span></div>
       <div class="tr"><b>${obsVal(temp, "°")}</b><span class="${rhc}">${obsVal(rh, "%")}</span><small>${esc(when)}</small></div>
-      <div class="wr">${wind}</div>${wet}</div>`;
+      <div class="wr"><span>${wind}</span>${wet ? "" : src}</div>${wet ? `<div class="pr"><span>${wet}</span>${src}</div>` : ""}</div>`;
     cardMarker = L.marker([a.lat, a.lon], { pane: "basecard", keyboard: false, title: `${a.name}: forecast for ${when}`,
       icon: L.divIcon({ className: `obs-ic base-card${al.length ? ` alert lvl-${worst(al)}` : ""}${BW.stale ? " stale-fc" : ""}`, html, iconSize: [0, 0], iconAnchor: [0, 0] }) })
       .on("click", () => openPanel()).addTo(map);

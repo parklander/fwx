@@ -63,19 +63,20 @@
     <dt><a href="/beta">Beta</a></dt><dd>A test layout that starts from a single status for the base and a 48-hour timeline.</dd>
   </dl>
 
-  <h2>Where the information comes from</h2>
+  <h2 id="sources">Where the information comes from</h2>
   <p>All of it is public, open data. No DND data is used.</p>
   <ul>
-    <li><b>Fire danger and Fire Weather Index (FWI) codes:</b> <a href="https://cwfis.cfs.nrcan.gc.ca/" target="_blank" rel="noopener">Canadian Wildland Fire Information System</a> (CWFIS, Natural Resources Canada), daily.</li>
-    <li><b>Alerts, wind, precipitation and satellite images:</b> Environment and Climate Change Canada (ECCC alerts, the RDPS model and GOES imagery through ECCC GeoMet).</li>
+    <li><b>Fire danger and Fire Weather Index (FWI) codes:</b> <a href="https://cwfis.cfs.nrcan.gc.ca/" target="_blank" rel="noopener">Canadian Wildland Fire Information System</a> (CWFIS, Natural Resources Canada), daily grids at noon local standard time.
+      The forecast PDF covers the day before the selected date through the end of the CWFIS forecast.</li>
+    <li><b>Alerts, wind, precipitation, pressure, snow, satellite images and lightning:</b> Environment and Climate Change Canada (ECCC alerts; the RDPS model; CaLDAS and HRDPS snow depth; GOES imagery through ECCC GeoMet; the Canadian Lightning Detection Network).</li>
     <li><b>Current observations:</b> ECCC weather stations across Canada (MSC, NAV CANADA airports and partner networks, through ECCC GeoMet)
       and the Manitoba Wildfire Service's fire weather station network, which includes Manitoba Agriculture stations such as Shilo Ag.</li>
     <li><b>Hourly point forecast:</b> the ECCC GEM models, through <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</li>
     <li><b>Fire detections:</b> NASA <a href="https://firms.modaps.eosdis.nasa.gov/" target="_blank" rel="noopener">FIRMS</a> (VIIRS and MODIS satellite hotspots) and fires reported to CWFIS by the provinces and territories.</li>
-    <li><b>Smoke:</b> ECCC FireWork, the ECCC Environmental Emergency Response (EER) smoke plume model, and <a href="https://firesmoke.ca/" target="_blank" rel="noopener">BlueSky Canada</a>.</li>
+    <li><b>Smoke:</b> ECCC FireWork (RAQDPS-FW), the ECCC Environmental Emergency Response (EER) wildland fire smoke plume model (MLDP, experimental), and <a href="https://firesmoke.ca/" target="_blank" rel="noopener">BlueSky Canada</a>.</li>
   </ul>
 
-  <h2>What FWX works out itself</h2>
+  <h2 id="methods">What FWX works out itself</h2>
   <ul>
     <li><b>Hourly FWI:</b> calculated from the hourly forecast, starting from CWFIS's daily codes. It shows when in the day conditions peak.
       It is not an official rating. The official daily fire danger class is always CWFIS's.</li>

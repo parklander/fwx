@@ -24,6 +24,7 @@ footer { padding: 6px 14px; font-size: 12px; color: #5b6670; background: #f3f5f7
 .spacer { flex: 1; }
 .chip { font: inherit; font-size: 13px; background: transparent; color: #c9d1d8; border: 1px solid #5b6670; border-radius: 14px; padding: 3px 11px; cursor: pointer; }
 .chip:hover { background: #2f3840; }
+a.chip.info { text-decoration: none; display: inline-block; }
 .chip.on { color: #fff; font-weight: 600; }
 .lvl-warning { --lvl: #e53935; } .lvl-watch { --lvl: #f08a00; } .lvl-statement { --lvl: #7b1fa2; }
 .chip.on { border-color: var(--lvl); background: color-mix(in srgb, var(--lvl) 35%, transparent); }

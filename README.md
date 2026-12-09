@@ -8,6 +8,81 @@ A small web page with three pickers (area, date, layer) over a map of the CWFIS 
   - the highest FWI and danger of any cell in the area's bounding box;
   - an FWI chart coloured by danger, and the source notes.
 
+## Running your own copy
+
+Most bases don't need one: asking to be added to [fwx.rtams.ca](https://fwx.rtams.ca) is one entry in `aois.json`, and you get every improvement as it's made. Run your own copy when it has to sit on your own network or under your own control.
+
+No licence has been chosen for this code yet, so ask before reusing it.
+
+### What you need
+
+- **A small Linux server.** The smallest DigitalOcean droplet is enough (Ubuntu). A domain is optional: without one, the setup script uses `<ip>.sslip.io` with a real HTTPS certificate.
+- **Outbound internet** from the server to CWFIS (`cwfis.cfs.nrcan.gc.ca`, `geoserver.cwfif.nrcan.gc.ca`), ECCC (`dd.weather.gc.ca`, `geo.weather.gc.ca`, `api.weather.gc.ca`, `weather.gc.ca`, `eer.cmc.ec.gc.ca`), Open-Meteo (`api.open-meteo.com`), NASA FIRMS (`firms.modaps.eosdis.nasa.gov`), BlueSky (`firesmoke.ca`), Manitoba's fire weather stations (`www.gov.mb.ca`), and GitHub (`api.github.com`) if the weekly report is on. Users' browsers also load map tiles from Esri, OpenStreetMap and ECCC GeoMet directly.
+- **A NASA FIRMS key** (free, [request one here](https://firms.modaps.eosdis.nasa.gov/api/map_key/)) for the satellite hotspot layer.
+- **Optional:** a *private* GitHub repo and a fine-grained token with Contents read/write on it, for the weekly report.
+
+### Install
+
+Push this code to your own GitHub repo, point your domain's DNS at the server if you have one, then on the server as root:
+
+```
+curl -fsSLO <raw URL of deploy/setup.sh in your repo>
+bash setup.sh https://github.com/<you>/<repo>.git fireweather.example.ca
+```
+
+This creates a `fwx` user, installs the app in `/opt/cwfis-forecast` with its own Python environment, and sets up the `cwfis-forecast` service and Caddy (HTTPS). To update later, push to your repo and run `bash /opt/cwfis-forecast/deploy/update.sh`, which pulls, installs any new requirements and restarts. Logs: `journalctl -u cwfis-forecast -f`.
+
+### Settings
+
+Settings are environment variables on the service, never in git. Set them with `systemctl edit cwfis-forecast`, one `Environment=NAME=value` line each under `[Service]`, then `systemctl restart cwfis-forecast`. Check them with `systemctl show cwfis-forecast -p Environment`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `FW_TZ` | `America/Winnipeg` | The local day: "today" in the PDF, season dates, times on the page |
+| `FIRMS_MAP_KEY` | none | NASA FIRMS key. Without it the hotspot layer is empty; reported fires still work |
+| `FW_ADMIN_TOKEN` | none | Turns on `/admin` (data feeds, usage, weekly report) and `/admin/stations`. Use a long random key: `openssl rand -hex 16` |
+| `FW_ABOUT_CONTACT` | Rob, RTA Sustainability Officer, CFB Shilo | The contact line on `/about`. **Change it for your copy** |
+| `FW_ABOUT_EMAIL` | none | An email address shown on `/about`. It's public |
+| `FW_CONTACT` | `https://fwx.rtams.ca` | The contact the server gives browsers' push services. Set it to your own site or a `mailto:` |
+| `FW_REPORT_REPO` | none | `owner/name` of a **private** repo for the weekly report (it refuses a public one) |
+| `FW_REPORT_TOKEN` | none | Fine-grained GitHub token, Contents read/write on that repo only |
+| `FW_EER_REGION` | `MB_ON_South` | The regional EER smoke plume run shown as its own layer. Other runs are listed [here](https://eer.cmc.ec.gc.ca/mandats/AutoSim/Fire/latest/Canada/latest/shp/) (e.g. `AB_SK_South`, `BC_South`). Empty turns it off |
+| `FW_SMOKE_ELEVATED`, `FW_SMOKE_HIGH` | `35`, `100` | PM2.5 (µg/m³) for the smoke alert levels |
+| `FW_WIND_HOURS` | `48` | How far ahead the RDPS wind, precipitation and pressure go |
+
+On/off switches (`1` on, `0` off; all on unless noted): `FW_RDPS` (also read as `FW_WIND`; RDPS wind, precipitation and pressure downloads), `FW_SMOKE` (all smoke downloads), `FW_SMOKE_PUSH` (push notifications for smoke alerts), `FW_FIRES` (hotspots and reported fires), `FW_FIRE_PUSH` (push for new fires near an area; **off** by default), `FW_OBS` (station observations), `FW_HEALTH` (the data feed watchdog), `FW_REPORT` (the weekly report).
+
+### Your bases
+
+Edit [aois.json](aois.json); changes show up on the next page load without a restart. Each area has:
+
+- `id`, `name`, `prov`, and a reference point `lat`, `lon` (used for the point forecast and nearest stations);
+- `bbox` [west, south, east, north]: the area box for the worst cell, snow cover, hotspots, smoke and the map outline;
+- `alert_feed` (optional): the ECCC alert region code (see *Alerts and notifications*); without it, alerts are looked up at the reference point;
+- `season` (optional): `{"green_up": "05-20", "cured": "09-15"}` (MM-DD), the grass dates for the seasonal status, if yours differ from the defaults in [status.py](status.py).
+
+`default` at the top is the area the page opens on before a visitor picks their own base. The thresholds behind the base status (gusts, RH, crossover, grass season and so on) are the `RULES` at the top of [status.py](status.py).
+
+### After it's running
+
+1. Open `https://<your site>/admin#t=<FW_ADMIN_TOKEN>` on your phone and tap **Send FWX problems to this device**, so you hear when a data feed fails.
+2. Add an outside uptime check on your site (DigitalOcean Uptime, or any other). The server can't tell you when it's down itself.
+3. Set your own contact on the about page (`FW_ABOUT_CONTACT`, `FW_ABOUT_EMAIL`), and read `/about` through: it tells visitors what's recorded.
+4. Crew weather stations: gateways get their keys at `/admin/stations`. See [stations.py](stations.py) for how they post readings to `/api/ingest`.
+
+### What stays on the server
+
+Everything below is in `data/`, which git ignores. Back it up (DigitalOcean backups, or a copy of the folder) and **don't share it**:
+
+- the push notification key pair and every device's subscription;
+- the usage log, kept about four months: IP addresses, pages, bases, layers, features used, visit times and feedback;
+- the alert acknowledgement log from the alert panel;
+- crew station gateways (only hashes of their keys) and readings;
+- data feed health history, weekly reports and the daily snow cover history;
+- downloaded model data (RDPS, smoke), which is rebuilt on its own if lost.
+
+If you run a copy, the visitor records are yours to look after: keep `/about` accurate about what's collected, and keep the admin key private.
+
 ## Area panel
 
 Picking an area (from the list, or by tapping it on the map) opens a panel at the bottom of the screen, beside the map on wider screens, with four tabs:
@@ -110,7 +185,7 @@ Open http://127.0.0.1:8000. On Windows use `.venv\Scripts\...`.
 
 ## Settings
 
-`FW_TZ` (default `America/Winnipeg`) sets which day counts as "today", which decides where the PDF switches from observed to forecast, and the time zone of the issue time.
+All the settings are listed under *Running your own copy*. `FW_TZ` (default `America/Winnipeg`) sets which day counts as "today", which decides where the PDF switches from observed to forecast, and the time zone of the issue time.
 
 ## Deploy on DigitalOcean
 

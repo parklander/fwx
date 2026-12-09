@@ -1367,6 +1367,72 @@
   // the header's height changes with the window; keep the map filling the rest
   window.addEventListener("resize", () => map.invalidateSize());
 
+  // ---- site modes: one tap sets a working combination of layers; any change by hand makes it "Custom" ----
+  // The basemap is left as it is. "Burn day" also opens the forecast panel on Burn windows.
+  const EER_BOX = { MB_ON_South: [[48, -102.5], [53.5, -88]] };  // where the regional plume run covers
+  const smokePick = () => {
+    const dom = SMOKE?.eer_region?.domain, box = dom && EER_BOX[dom];
+    return box && SMOKE.eer_region.times && L.latLngBounds(box).contains(map.getCenter()) ? "eer_region" : "eer";
+  };
+  const dangerLayer = () => ["fdr", "fwi"].find((v) => $("layer").querySelector(`option[value="${v}"]`)) || "none";
+  const MODES = {
+    fire: { label: "Fire danger", title: "CWFIS fire danger today, satellite hotspots and reported fires",
+      set: () => ({ layer: dangerLayer(), wind: "off", precip: "off", mslp: "off", obs: "off", smoke: "off", fires: "24", repfires: "on", ltg: "off" }) },
+    burn: { label: "Burn day", title: "Wind arrows, stations and precipitation, with the Burn windows tab open", tab: "rx",
+      set: () => ({ layer: "none", wind: "arrows", precip: "on", mslp: "off", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" }) },
+    smoke: { label: "Smoke", title: "Smoke plume model, hotspots over 48 h and the wind",
+      set: () => ({ layer: "none", wind: "particles", precip: "off", mslp: "off", obs: "off", smoke: smokePick(), fires: "48", repfires: "off", ltg: "off" }) },
+    weather: { label: "Weather", title: "Wind, precipitation and snow, pressure, and station readings",
+      set: () => ({ layer: "none", wind: "particles", precip: "on", mslp: "on", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" }) },
+    fires: { label: "Fires", title: "Hotspots over 48 h, reported fires, lightning in the last 24 h and wind arrows",
+      set: () => ({ layer: "none", wind: "arrows", precip: "off", mslp: "off", obs: "off", smoke: "off", fires: "48", repfires: "on", ltg: "1440" }) },
+  };
+  const modeRows = [$("modes"), $("modes-m")].filter(Boolean);
+  // no mode yet (first visit): no chip lit until one is picked
+  let mode = "";
+  try { mode = localStorage.getItem("fwx-mode") || ""; } catch (_) {}
+  if (!MODES[mode] && mode !== "custom") mode = "";
+  function markMode(m) {
+    mode = m;
+    try { if (m) localStorage.setItem("fwx-mode", m); } catch (_) {}
+    modeRows.forEach((row) => row.querySelectorAll("button").forEach((b) => {
+      const on = b.dataset.mode === m;
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+      if (b.dataset.mode === "custom") b.hidden = !on;
+    }));
+  }
+  async function applyMode(m) {
+    const M = MODES[m]; if (!M) return;
+    if (m === "smoke" && !SMOKE) await loadSmoke();  // to know whether the regional plume run covers the view
+    const v = M.set(), was = layerState();
+    for (const [k, val] of Object.entries(v)) if ($(k).querySelector(`option[value="${val}"]`)) $(k).value = val;
+    if (v.obs === "on") document.querySelectorAll("#obsnet input").forEach((c) => { c.checked = true; });
+    markMode(m);
+    save();
+    if (v.layer !== was.layer) { showLayer(); updatePdfLink(); }
+    if (smokeOn() && !SMOKE) loadSmoke();
+    showRdps(); showSnowL();
+    loadHotspots(true); loadReported(); loadLightning(); loadObs(true);
+    TRK.act("mode_" + m);
+    if (M.tab) {
+      try { localStorage.setItem("fwx-tab", M.tab); } catch (_) {}
+      if ($("aoi").value) {
+        if ($("sheet").hidden) openPanel();
+        setTimeout(() => document.querySelector(`#sheet .tabs button[data-tab="${M.tab}"]`)?.click(), 0);
+      }
+    }
+    if (phone.matches) closeSettings();
+  }
+  modeRows.forEach((row) => {
+    row.innerHTML = Object.entries(MODES).map(([k, M]) => `<button type="button" class="mode" data-mode="${k}" title="${M.title}">${M.label}</button>`).join("")
+      + `<button type="button" class="mode custom" data-mode="custom" title="You've changed the layers by hand" hidden disabled>Custom</button>`;
+    row.onclick = (e) => { const b = e.target.closest("button[data-mode]"); if (b && MODES[b.dataset.mode]) applyMode(b.dataset.mode); };
+  });
+  // a change by hand (not the basemap) leaves the mode
+  ["layer", "date", "wind", "precip", "mslp", "obs", "smoke", "fires", "repfires", "ltg"].forEach((id) => $(id).addEventListener("change", () => { if (mode) markMode("custom"); }));
+  document.querySelectorAll("#obsnet input").forEach((c) => c.addEventListener("change", () => { if (mode) markMode("custom"); }));
+  markMode(mode);
+
   // open on the user's area (their base, or the last one they looked at), close in; all of Canada if none yet
   // with its forecast panel open (opened first, so the zoom keeps the area clear of it)
   if ($("aoi").value) { openPanel(); showArea(true, true); } else { showCountry(); showArea(false); }

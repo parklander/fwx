@@ -244,6 +244,13 @@ body.settings-open #controls { display: block; }
 #controls .btn2:hover { background: #f3f5f7; }
 #controls .bell .long { display: inline !important; }
 #controls .about { display: none; font-size: 11.5px; color: #5b6670; border-top: 1px solid #e3e6e9; padding-top: 8px; margin-top: 4px; }
+/* site modes: preset layer combinations (top of the Layers panel; on phones also over the map) */
+.modes { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 0 8px; }
+.modes .mode { font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 14px; border: 1px solid #c3c8cd; background: #fff; color: #1d2329; cursor: pointer; }
+.modes .mode:hover { background: #f3f5f7; }
+.modes .mode.on { background: #1d2329; border-color: #1d2329; color: #fff; font-weight: 600; }
+.modes .mode.custom.on { background: #fff; color: #5b6670; border-style: dashed; font-weight: 400; cursor: default; }
+.modes-m { display: none; }
 /* keep the RDPS time bar clear of the panel on mid-width screens */
 @media (min-width: 701px) { body.settings-open #windbar { left: calc(50% - 160px); } }
 
@@ -259,6 +266,13 @@ body.settings-open #controls { display: block; }
   #controls select, #controls input { width: auto; flex: 1; max-width: 62%; }
   #controls .phone-only { margin: 6px 0 8px; }
   #controls .about { display: block; }
+  .modes-m { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; position: absolute; z-index: 1001; top: 8px; left: 50px; right: 8px; padding: 0; }
+  .modes-m::-webkit-scrollbar { display: none; }
+  .modes-m .mode { flex: none; background: rgba(29, 35, 41, 0.85); color: #e9edf0; border-color: #5b6670; }
+  .modes-m .mode:hover { background: rgba(29, 35, 41, 0.95); }
+  .modes-m .mode.on { background: #fff; color: #1d2329; border-color: #fff; }
+  .modes-m .mode.custom.on { background: rgba(29, 35, 41, 0.85); color: #c9d1d8; border-color: #8a959f; }
+  #windbar { top: 44px; }
   #status { top: auto; bottom: 30px; left: 8px; max-width: 70vw; font-size: 12px; }
 }
 .btn.off { background: #5b6670; cursor: not-allowed; }

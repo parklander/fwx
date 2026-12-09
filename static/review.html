@@ -96,7 +96,9 @@
     const L = R.logging, c = Object.values(L.cffdrs_coverage || {});
     const first = c.map((x) => x.first).filter(Boolean).sort()[0];
     $("logstate").textContent = [L.snow.at ? `Snow logged ${new Date(L.snow.at).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}` : "Snow log starting",
-      L.cffdrs.missing ? `CFFDRS backfill: ${L.cffdrs.missing} base-days to go` : first ? `CFFDRS back to ${fd(first, 1)}` : ""].filter(Boolean).join(" · ");
+      L.cffdrs.missing ? `CFFDRS backfill: ${L.cffdrs.missing} base-days to go` : first ? `CFFDRS back to ${fd(first, 1)}` : "",
+      L.cffdrs.stopped ? `paused, retrying hourly` : ""].filter(Boolean).join(" · ");
+    $("logstate").title = L.cffdrs.stopped ? `Backfill paused: ${L.cffdrs.stopped}` : "";
     $("defs").innerHTML = `<b>Snow-covered</b>: days with at least ${R.covered_day_pct}% of the area under ${R.cover_cm} cm or more. <b>Cover</b>: first to last such day. <b>Peak snow</b>: highest daily area-mean depth. <b>High+ days</b>: CWFIS danger High or worse at the base. <b>Lightning days</b>: days with CLDN flashes inside the base's box, plus days with flashes only within ${R.near_km} km (logged since lightning logging started). Seasons run 1 Aug – 31 Jul.`;
     table();
     if (sel && R.areas.some((a) => a.id === sel)) detail(); else $("detail").hidden = true;

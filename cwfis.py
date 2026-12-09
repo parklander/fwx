@@ -84,8 +84,15 @@ def _to_lcc(lon, lat):
     return Transformer.from_crs(4326, 3978, always_xy=True).transform(lon, lat)
 
 
-def fetch_grid(var, d, x0, y0, x1, y1):
-    """The CWFIS grid for one variable and day over a box in EPSG:3978 metres -> (array, x0, sx, y0, sy) or None."""
+class Unavailable(RuntimeError):
+    """CWFIS answered with a server error: an outage, not a day without data."""
+
+
+def fetch_grid(var, d, x0, y0, x1, y1, strict=False):
+    """The CWFIS grid for one variable and day over a box in EPSG:3978 metres -> (array, x0, sx, y0, sy) or None.
+
+    strict: raise Unavailable on a server error (5xx, 429) instead of returning None, so a logger can tell
+    an outage from a day CWFIS has no grid for."""
     import tifffile
     logging.getLogger("tifffile").setLevel(logging.ERROR)
     r = _session.get(WCS, timeout=60, params=[
@@ -93,6 +100,8 @@ def fetch_grid(var, d, x0, y0, x1, y1):
         ("coverageId", f"public__{var}"), ("format", "image/geotiff"),
         ("subset", f"E({x0},{x1})"), ("subset", f"N({y0},{y1})"),
         ("subset", f'time("{d.isoformat()}T00:00:00.000Z")')])
+    if strict and (r.status_code >= 500 or r.status_code == 429):
+        raise Unavailable(f"CWFIS answered {r.status_code}")
     if r.status_code != 200 or r.content[:2] not in (b"II", b"MM"):
         return None
     with tifffile.TiffFile(io.BytesIO(r.content)) as t:
@@ -139,7 +148,7 @@ def summarize(grid, x, y, box=None):
     return v, km, mx
 
 
-def area_daily(area, first, last):
+def area_daily(area, first, last, strict=False):
     """Daily rows for an area: [{"date", var: value, ..., "fwi_max", "fdr_max", "cell_km"}].
 
     Values are at the area's reference point; *_max are the worst cell in its bounding box (if it has one).
@@ -161,7 +170,7 @@ def area_daily(area, first, last):
     def one(job):
         var, d = job
         def get():
-            g = fetch_grid(var, d, *ext)
+            g = fetch_grid(var, d, *ext, strict=strict)
             return summarize(g, x, y, box) if g is not None else (None, None, None)
         return _cached(f"{area['id']}:{ext}:{var}:{d}", 3 * 3600, get)
 

@@ -9,8 +9,11 @@ SQLite (data/cffdrs.db), back to FW_CFFDRS_FROM (default 1 Jan of last year):
   of 13 areas x ~2 years takes most of a day and stays polite to CWFIS;
 - the last REFRESH_DAYS are fetched again each day, since CWFIS can revise yesterday;
 - CWFIS only runs in fire season, so winter days come back empty and are kept as "no data" rows so they
-  aren't asked for again. An empty day between April and October is more likely an outage: the pass stops
-  after a few of those without storing them.
+  aren't asked for again. An empty day between April and October may be before or after CWFIS's season
+  (it starts and stops on dates that vary by year) or an outage: it is kept as "no data" only if CWFIS still
+  returns a day it had before; otherwise the pass stops and tries again in an hour. Such rows are asked
+  for again weekly until a month after the day, in case CWFIS filled it in late.
+- A server error from CWFIS is an outage: the pass stops without storing anything.
 """
 import logging
 import os
@@ -28,7 +31,9 @@ PER_PASS = 40            # area-days per pass
 PAUSE_S = 2.0            # between area-days
 PASS_EVERY_S = 120       # while backfilling; once caught up, hourly
 SEASON_MONTHS = range(4, 11)
-MAX_EMPTY_IN_SEASON = 4
+MAX_EMPTY_IN_SEASON = 4  # only when there is no earlier day with data to check CWFIS against
+RECHECK_DAYS = 7         # an empty fire-season day is asked for again this often...
+RECHECK_UNTIL = 30       # ...until this many days after it
 _SCHEMA = f"""CREATE TABLE IF NOT EXISTS cffdrs (
   area TEXT NOT NULL, date TEXT NOT NULL, fetched TEXT NOT NULL, nodata INTEGER NOT NULL DEFAULT 0,
   {", ".join(c + " REAL" for c in COLS)},
@@ -61,23 +66,55 @@ class CffdrsLog:
         out = []
         with self._db() as db:
             for area in self.areas_fn():
-                have = {r["date"]: r["fetched"] for r in db.execute("SELECT date, fetched FROM cffdrs WHERE area=?", (area["id"],))}
+                have = {r["date"]: (r["fetched"], r["nodata"]) for r in
+                        db.execute("SELECT date, fetched, nodata FROM cffdrs WHERE area=?", (area["id"],))}
                 d = last
                 while d >= first:
                     iso = d.isoformat()
                     recent = (last - d).days < REFRESH_DAYS
-                    if iso not in have or (recent and have[iso][:10] < stamp):
+                    if iso not in have or (recent and have[iso][0][:10] < stamp) or self._recheck(d, *have[iso]):
                         out.append((area, d))
                     d -= timedelta(days=1)
         out.sort(key=lambda x: x[1], reverse=True)
         return out
 
-    def fetch(self, area, d):
-        """Fetch and store one area-day. Returns True if CWFIS had data for it."""
-        rows = cwfis.area_daily(area, d, d)
+    @staticmethod
+    def _recheck(d, fetched, nodata):
+        """An empty fire-season day fetched within a month of it: ask again weekly in case CWFIS filled it in."""
+        if not nodata or d.month not in SEASON_MONTHS:
+            return False
+        f = date.fromisoformat(fetched[:10])
+        return (f - d).days < RECHECK_UNTIL and (date.today() - f).days >= RECHECK_DAYS
+
+    def _reference(self, area):
+        """The latest day CWFIS had data for, for this area or any: (area, date) or None."""
+        with self._db() as db:
+            r = (db.execute("SELECT area, MAX(date) d FROM cffdrs WHERE nodata=0 AND area=?", (area["id"],)).fetchone())
+            if not r or not r["d"]:
+                r = db.execute("SELECT area, date d FROM cffdrs WHERE nodata=0 ORDER BY date DESC LIMIT 1").fetchone()
+        if not r or not r["d"]:
+            return None
+        ref = next((a for a in self.areas_fn() if a["id"] == r["area"]), None)
+        return (ref, date.fromisoformat(r["d"])) if ref else None
+
+    def cwfis_answering(self, area):
+        """True if CWFIS still returns a day it had before (so an empty day is really empty), False if not,
+        None if there is no such day to check against yet."""
+        ref = self._reference(area)
+        if not ref:
+            return None
+        a, d = ref
+        x, y = cwfis._to_lcc(a["lon"], a["lat"])
+        g = cwfis.fetch_grid("fwi", d, round(x) - 7000, round(y) - 7000, round(x) + 7000, round(y) + 7000, strict=True)
+        return g is not None
+
+    def fetch(self, area, d, keep_empty=False):
+        """Fetch and store one area-day. Returns True if CWFIS had data for it.
+        An empty fire-season day is only stored with keep_empty (once CWFIS is known to be answering)."""
+        rows = cwfis.area_daily(area, d, d, strict=True)  # an outage raises, so it is never stored as "no data"
         row = rows[0] if rows else None
-        if row is None and d.month in SEASON_MONTHS:
-            return False  # likely an outage, don't store
+        if row is None and d.month in SEASON_MONTHS and not keep_empty:
+            return False
         vals = [None if row is None else row.get(c) for c in COLS]
         with self.lock, self._db() as db:
             db.execute(f"INSERT OR REPLACE INTO cffdrs (area, date, fetched, nodata, {', '.join(COLS)}) "
@@ -90,17 +127,30 @@ class CffdrsLog:
         todo = self.todo()
         added = empty = 0
         stopped = None
+        answering = "unknown"  # checked once per pass, at the first empty fire-season day
         for area, d in todo[:PER_PASS]:
             if stop is not None and stop.is_set():
                 break
             try:
                 ok = self.fetch(area, d)
-            except Exception as e:
-                stopped = f"{area['id']} {d}: {str(e)[:120]}"
+            except Exception as e:  # CWFIS down or unreachable: try again in an hour
+                stopped = f"CWFIS isn't answering ({str(e)[:100]}); last tried {area['id']} {d}"
                 break
             if ok:
                 added, empty = added + 1, 0
             elif d.month in SEASON_MONTHS:
+                if answering == "unknown":
+                    try:
+                        answering = self.cwfis_answering(area)
+                    except Exception as e:
+                        stopped = f"CWFIS isn't answering ({str(e)[:100]})"
+                        break
+                if answering is False:
+                    stopped = f"CWFIS returned nothing, even for a day it had before (last tried {area['id']} {d})"
+                    break
+                if answering:  # CWFIS is fine, it just has no grid for that day: outside its season
+                    self.fetch(area, d, keep_empty=True)  # cached, so no new requests
+                    continue
                 empty += 1
                 if empty >= MAX_EMPTY_IN_SEASON:
                     stopped = f"CWFIS returned nothing for {empty} fire-season days in a row (last {area['id']} {d})"

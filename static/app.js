@@ -11,9 +11,10 @@
   let savedMode = "";
   try { savedMode = localStorage.getItem("fwx-mode") || ""; } catch (_) {}
   // Start in Now mode on phones (clean map, no forecast time slider), on first visit, or when migrating from the removed Weather mode
-  const NOW_LAYERS = { layer: "none", wind: "off", precip: "off", mslp: "off", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" };
+  const NOW_LAYERS = { layer: "none", wind: "particles", precip: "on", mslp: "off", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" };
   const startNow = (phone.matches && !qs.get("tab")) || !savedMode || savedMode === "weather";
   const prefs = startNow ? { ...savedPrefs, ...NOW_LAYERS } : savedPrefs;
+  let mode = startNow ? "now" : savedMode;
   const layerState = () => ({ layer: $("layer").value, wind: $("wind").value, precip: $("precip").value, mslp: $("mslp").value, basemap: $("basemap").value, fires: $("fires").value, repfires: $("repfires").value, ltg: $("ltg").value, smoke: $("smoke").value, obs: $("obs").value, obsnet: $("obsnet").dataset.ready ? obsNets().join(",") : (prefs.obsnet ?? "ECCC,MB,CREW") });
   // usage beacon: page, base and layers on, for the admin page (see /about); never blocks anything
   const TRK = window.FWXTrack || { init() {}, send() {}, act() {}, feedback() {} };
@@ -792,14 +793,14 @@
   async function loadRdpsMeta() {
     let m;
     try { m = await (await fetch("/api/rdps")).json(); } catch (_) { return; }
-    const keep = curHour()?.valid;
+    const keep = mode === "now" ? null : curHour()?.valid;
     WM = m;
     if (!wind && m.width) { wind = WindLayer(map, $("wind-canvas"), m, { light: !darkBase() }); wind.setMode("off"); }
     // hours from the current hour on (the run starts a little before now)
     const now = Date.now() - 3600e3;
     rdpsHours = (m.hours || []).map((h) => ({ ...h, t: new Date(h.valid.replace("Z", ":00Z")) })).filter((h) => h.t.getTime() >= now);
     $("wb-hour").max = Math.max(0, rdpsHours.length - 1);
-    const k = rdpsHours.findIndex((h) => h.valid === keep);
+    const k = keep ? rdpsHours.findIndex((h) => h.valid === keep) : -1;
     $("wb-hour").value = k >= 0 ? k : 0;
     $("wb-src").textContent = m.run ? `RDPS ${m.run.slice(8)}Z ${m.run.slice(6, 8)}/${m.run.slice(4, 6)}` : "";
     // re-check every 30 s until a run is in, then every 10 min
@@ -833,27 +834,28 @@
   }
 
   async function showRdps() {
-    const mode = $("wind").value, pOn = precipOn(), sOn = smokeOn() || snowFc() || mslpOn();
-    $("windbar").hidden = mode === "off" && !pOn && !sOn;
+    const wMode = $("wind").value, pOn = precipOn(), sOn = smokeOn() || snowFc() || mslpOn();
+    const nowMode = mode === "now";
+    $("windbar").hidden = nowMode || (wMode === "off" && !pOn && !sOn);
     document.dispatchEvent(new Event("fwx-hour"));  // the base forecast card follows the hour bar
     $("wb-pk").hidden = !pOn;
-    $("wb-wk").hidden = mode !== "arrows";
-    if (mode === "arrows") drawWindKey();
+    $("wb-wk").hidden = wMode !== "arrows";
+    if (wMode === "arrows") drawWindKey();
     if (pOn) (snowMode() ? drawSnowKey : drawPrecipKey)();
-    if (mode === "off" && !pOn) { wind?.setMode("off"); if (pOverlay) drawPrecip(null); }
-    if (mode === "off" && !pOn && !sOn) { stopPlay(); showSmoke(); clearMslp(); return; }
+    if (wMode === "off" && !pOn) { wind?.setMode("off"); if (pOverlay) drawPrecip(null); }
+    if (wMode === "off" && !pOn && !sOn) { stopPlay(); showSmoke(); clearMslp(); return; }
     if (!WM?.run || !rdpsHours.length) {
       $("wb-time").textContent = WM?.status === "error" ? "Hour bar unavailable: RDPS forecast down"
         : WM?.run ? "The RDPS forecast is out of date" : "RDPS forecast is still downloading…";
       wind?.setFrames(null); showSmoke(); return;
     }
-    if (wind.mode !== mode) wind.setMode(mode);
+    if (wind.mode !== wMode) wind.setMode(wMode);
     const h = curHour(), run = WM.run;
     $("wb-time").textContent = hourLabel(h.t);
     showSmoke();
     drawMslp(h);
     const nh = rdpsHours[+$("wb-hour").value + 1];
-    if (mslpOn() && nh?.mslp) mslpFrame(run, nh.fh).catch(() => {});  // the next hour, ready for play
+    if (!nowMode && mslpOn() && nh?.mslp) mslpFrame(run, nh.fh).catch(() => {});  // the next hour, ready for play
     try {
       const [spd, dir, pq] = await framesFor(run, h);
       if (curHour() !== h) return;  // moved on while loading
@@ -865,7 +867,7 @@
       if (snow) $("wb-time").textContent = `${hourLabel(h.t)} · snow since ${rdpsHours[0].t.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
       updateReadout();
       const nxt = rdpsHours[+$("wb-hour").value + 1];
-      if (nxt) (snow ? frame(run, "precip", nxt.fh) : framesFor(run, nxt)).catch(() => {});  // prefetch the next hour
+      if (!nowMode && nxt) (snow ? frame(run, "precip", nxt.fh) : framesFor(run, nxt)).catch(() => {});  // prefetch the next hour
       if (snowFc()) showSnowL();
     } catch (_) {
       $("wb-time").textContent = "Couldn't load this hour";
@@ -920,7 +922,7 @@
   $("wb-prev").onclick = () => { TRK.act("timeline_step"); stopPlay(); step(-1); };
   $("wb-next").onclick = () => { TRK.act("timeline_step"); stopPlay(); step(1); };
   $("wb-hour").oninput = () => { TRK.act("timeline_scrub"); stopPlay(); showRdps(); };
-  $("wb-close").onclick = () => { $("wind").value = "off"; $("precip").value = "off"; $("smoke").value = "off"; $("mslp").value = "off"; if (mode === "forecast") markMode("now"); else if (mode) markMode("custom"); save(); showRdps(); showSnowL(); };
+  $("wb-close").onclick = () => { $("wind").value = "off"; $("precip").value = "off"; $("smoke").value = "off"; $("mslp").value = "off"; if (mode) markMode("custom"); save(); showRdps(); showSnowL(); };
 
   // ---- smoke: ECCC FireWork (GeoMet WMS) and BlueSky Canada (hourly PNGs made from its netCDF; see smoke.py) ----
   // Both follow the hour bar; the hour nearest now when the bar has no RDPS hours yet.
@@ -1441,7 +1443,7 @@
   };
   const dangerLayer = () => ["fdr", "fwi"].find((v) => $("layer").querySelector(`option[value="${v}"]`)) || "none";
   const MODES = {
-    now: { label: "Now", title: "Current station readings without forecast overlays",
+    now: { label: "Now", title: "Current wind, precipitation and station readings without the time bar",
       set: () => ({ ...NOW_LAYERS }) },
     forecast: { label: "Forecast", title: "48 h wind, precipitation and snow, pressure, and station readings",
       set: () => ({ layer: "none", wind: "particles", precip: "on", mslp: "on", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" }) },
@@ -1455,7 +1457,6 @@
       set: () => ({ layer: "none", wind: "arrows", precip: "off", mslp: "off", obs: "off", smoke: "off", fires: "48", repfires: "on", ltg: "1440" }) },
   };
   const modeRows = [$("modes"), $("modes-m")].filter(Boolean);
-  let mode = startNow ? "now" : savedMode;
   if (!MODES[mode] && mode !== "custom") mode = "now";
   function markMode(m) {
     mode = m;
@@ -1473,6 +1474,7 @@
     for (const [k, val] of Object.entries(v)) if ($(k).querySelector(`option[value="${val}"]`)) $(k).value = val;
     if (v.obs === "on") document.querySelectorAll("#obsnet input").forEach((c) => { c.checked = true; });
     markMode(m);
+    if (m === "now") { stopPlay(); $("wb-hour").value = 0; }
     save();
     if (v.layer !== was.layer) { showLayer(); updatePdfLink(); }
     if (smokeOn() && !SMOKE) loadSmoke();
@@ -1495,7 +1497,11 @@
     row.onclick = (e) => { const b = e.target.closest("button[data-mode]"); if (b && MODES[b.dataset.mode]) applyMode(b.dataset.mode); };
   });
   // a change by hand (not the basemap) leaves the mode
-  ["layer", "date", "wind", "precip", "mslp", "obs", "smoke", "fires", "repfires", "ltg"].forEach((id) => $(id).addEventListener("change", () => { if (mode) markMode("custom"); }));
+  ["layer", "date", "wind", "precip", "mslp", "obs", "smoke", "fires", "repfires", "ltg"].forEach((id) => $(id).addEventListener("change", () => {
+    const wasNow = mode === "now";
+    if (mode) markMode("custom");
+    if (wasNow && ["wind", "precip", "mslp", "smoke"].includes(id)) showRdps();
+  }));
   document.querySelectorAll("#obsnet input").forEach((c) => c.addEventListener("change", () => { if (mode) markMode("custom"); }));
   markMode(mode);
 

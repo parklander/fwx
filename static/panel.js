@@ -64,7 +64,11 @@
     document.documentElement.style.setProperty("--sheet-h", `${sheet.getBoundingClientRect().height}px`);
     if (!min) render();
   }
-  window.fwxSheet = { padding: sheetPadding };
+  window.fwxSheet = {
+    padding: sheetPadding,
+    close: () => setOpen(false),
+    isOpen: () => document.body.classList.contains("sheet-open"),
+  };
 
   $("sh-close").onclick = (e) => { e.stopPropagation(); setOpen(false); };
   $("sh-head").onclick = () => setMin(!sheet.classList.contains("min"));

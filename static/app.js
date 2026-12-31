@@ -1376,7 +1376,7 @@
     const when = new Date(h.t_utc[k]).toLocaleString("en-CA", {
       weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: BW.timezone || undefined,
     }).replace(",", "");
-    const glyph = al.length ? `<span class="ico">⚠</span>` : `<span class="ico tri">▲</span>`;
+    const glyph = al.length ? `<span class="ico">⚠</span>` : "";
     const summary = expanded ? baseSummary(h, k) : "";
     const showWet = !expanded && wet;
     const html = `<div class="an"><i></i>${arrow}</div><div class="p" title="ECCC GEM forecast via Open-Meteo, ${esc(when)} · tap for full forecast">

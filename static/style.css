@@ -358,7 +358,6 @@ details.note summary { cursor: pointer; color: #5b6670; }
 .base-card .h { color: #e2e8f0; font-size: 10px; gap: 4px; }
 .base-card .h span { max-width: 220px; }
 .base-card .h .ico { flex: none; font-size: 9px; line-height: 1; }
-.base-card .h .ico.tri { color: #f97316; }
 .base-card .wr, .base-card .pr { display: flex; align-items: baseline; }
 .base-card .src { margin-left: auto; padding-left: 10px; font-size: 8.5px; font-weight: 600; letter-spacing: .05em; color: #64748b; }
 .base-card.alert .h span, .base-card.alert .h .ico { color: var(--lvl); filter: brightness(1.35); }

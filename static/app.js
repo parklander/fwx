@@ -5,7 +5,15 @@
   const status = (t) => { $("status").textContent = t || ""; };
   const iso = (d) => d.toISOString().slice(0, 10);
   const today = iso(new Date(Date.now() - new Date().getTimezoneOffset() * 60000));
-  const prefs = (() => { try { return JSON.parse(localStorage.getItem("cwfis-prefs") || "{}"); } catch (_) { return {}; } })();
+  const phone = window.matchMedia("(max-width: 700px)");
+  const qs = new URLSearchParams(location.search);
+  const savedPrefs = (() => { try { return JSON.parse(localStorage.getItem("cwfis-prefs") || "{}"); } catch (_) { return {}; } })();
+  let savedMode = "";
+  try { savedMode = localStorage.getItem("fwx-mode") || ""; } catch (_) {}
+  // Start in Now mode on phones (clean map, no forecast time slider), on first visit, or when migrating from the removed Weather mode
+  const NOW_LAYERS = { layer: "none", wind: "off", precip: "off", mslp: "off", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" };
+  const startNow = (phone.matches && !qs.get("tab")) || !savedMode || savedMode === "weather";
+  const prefs = startNow ? { ...savedPrefs, ...NOW_LAYERS } : savedPrefs;
   const layerState = () => ({ layer: $("layer").value, wind: $("wind").value, precip: $("precip").value, mslp: $("mslp").value, basemap: $("basemap").value, fires: $("fires").value, repfires: $("repfires").value, ltg: $("ltg").value, smoke: $("smoke").value, obs: $("obs").value, obsnet: $("obsnet").dataset.ready ? obsNets().join(",") : (prefs.obsnet ?? "ECCC,MB,CREW") });
   // usage beacon: page, base and layers on, for the admin page (see /about); never blocks anything
   const TRK = window.FWXTrack || { init() {}, send() {}, act() {}, feedback() {} };
@@ -99,7 +107,7 @@
     $("aoi").value = cur;
   }
   fillAreas();
-  const linked = new URLSearchParams(location.search).get("aoi");  // e.g. from a notification
+  const linked = qs.get("aoi");  // e.g. from a notification
   $("aoi").value = byId[linked] ? linked : byId[prefs.aoi] ? prefs.aoi : getBase();
   // every area: its box (or a dot where it has none) with a label; click one to select it
   const areaLayer = L.layerGroup().addTo(map);
@@ -131,8 +139,23 @@
   const CANADA = L.latLngBounds([[42, -139], [61, -52.6]]);
   function showCountry() { map.fitBounds(CANADA); }
 
+  // Keep the mobile base hero card inside the map edges even when a base's point sits near a bbox edge (e.g. Shilo)
+  function fitBaseCard() {
+    const card = document.querySelector(".base-card .p");
+    if (!card) return;
+    card.style.removeProperty("--dx");
+    if (!phone.matches) return;
+    const mr = map.getContainer().getBoundingClientRect();
+    const r = card.getBoundingClientRect();
+    const margin = 8;
+    let dx = 0;
+    if (r.left < mr.left + margin) dx = mr.left + margin - r.left;
+    else if (r.right > mr.right - margin) dx = mr.right - margin - r.right;
+    if (dx) card.style.setProperty("--dx", `${Math.round(dx)}px`);
+  }
   // Hide labels that would overlap one already shown (the selected area's goes first); zooming in brings them back
   function declutter() {
+    fitBaseCard();
     const sel = $("aoi").value;
     const order = [sel, ...areas.map((a) => a.id).filter((id) => id !== sel)].filter((id) => shapes[id]);
     const shown = [];
@@ -173,12 +196,15 @@
     }
     declutter();
     if (fly && a) {
-      // keep the area clear of the forecast panel at the bottom
+      // keep the area clear of the forecast panel at the bottom and top controls on phones
       const pad = window.fwxSheet?.padding() || { left: 0, bottom: 0 };
+      const wb = !$("windbar").hidden ? $("windbar").getBoundingClientRect().bottom - map.getContainer().getBoundingClientRect().top + 8 : 0;
+      const topPad = phone.matches ? Math.max(52, wb) : Math.max(10, wb);
+      const bottomPad = pad.bottom + (phone.matches && !window.fwxSheet?.isOpen() ? 56 : 10);
       const box = a.bbox ? L.latLngBounds([[a.bbox[1], a.bbox[0]], [a.bbox[3], a.bbox[2]]])
                          : L.latLng(a.lat, a.lon).toBounds(20000);
       // close: the base on opening the page, filling most of the map; otherwise with some country around it
-      map.fitBounds(box.pad(a.bbox ? (close ? 0.15 : 1.5) : 0), { maxZoom: close ? 12 : 10, paddingTopLeft: [pad.left + 10, 10], paddingBottomRight: [panelRight() + 10, pad.bottom + 10] });
+      map.fitBounds(box.pad(a.bbox ? (close ? 0.25 : 1.5) : 0), { maxZoom: close ? 12 : 10, paddingTopLeft: [pad.left + 10, topPad], paddingBottomRight: [panelRight() + 10, bottomPad] });
     }
   }
   // tell the forecast panel which area was picked
@@ -356,7 +382,7 @@
     $("pdf").href = `/api/forecast.pdf?aoi=${encodeURIComponent($("aoi").value)}&start=${start}`;
   }
 
-  $("aoi").onchange = () => { save(); openPanel(); showArea(true); updatePdfLink(); beacon("base"); };
+  $("aoi").onchange = () => { save(); if (!phone.matches || window.fwxSheet?.isOpen()) openPanel(); showArea(true); updatePdfLink(); beacon("base"); };
   $("country").onclick = () => { TRK.act("all_canada"); showCountry(); };
   $("layer").onchange = () => { save(); showLayer(); };
   $("date").onchange = () => { showLayer(); updatePdfLink(); };
@@ -894,7 +920,7 @@
   $("wb-prev").onclick = () => { TRK.act("timeline_step"); stopPlay(); step(-1); };
   $("wb-next").onclick = () => { TRK.act("timeline_step"); stopPlay(); step(1); };
   $("wb-hour").oninput = () => { TRK.act("timeline_scrub"); stopPlay(); showRdps(); };
-  $("wb-close").onclick = () => { $("wind").value = "off"; $("precip").value = "off"; $("smoke").value = "off"; $("mslp").value = "off"; save(); showRdps(); showSnowL(); };
+  $("wb-close").onclick = () => { $("wind").value = "off"; $("precip").value = "off"; $("smoke").value = "off"; $("mslp").value = "off"; if (mode === "forecast") markMode("now"); else if (mode) markMode("custom"); save(); showRdps(); showSnowL(); };
 
   // ---- smoke: ECCC FireWork (GeoMet WMS) and BlueSky Canada (hourly PNGs made from its netCDF; see smoke.py) ----
   // Both follow the hour bar; the hour nearest now when the bar has no RDPS hours yet.
@@ -1292,6 +1318,40 @@
     } catch (_) { BW = null; }
     drawBaseCard();
   }
+  // Next-24h peak gust/wind window and precipitation summary for the expanded base hero card
+  function baseSummary(h, k) {
+    const end = Math.min(k + 24, h.time.length);
+    if (k >= end) return "";
+    const hh = (i) => h.time[i].slice(11, 13);
+    let useGust = false, peakVal = -1, peakIdx = -1;
+    for (let i = k; i < end; i++) if (h.gust?.[i] != null) { useGust = true; break; }
+    const wArr = useGust ? h.gust : h.ws;
+    for (let i = k; i < end; i++) {
+      const v = wArr?.[i];
+      if (v != null && v > peakVal) { peakVal = v; peakIdx = i; }
+    }
+    let rows = "";
+    if (peakIdx >= 0) {
+      const thresh = Math.max(peakVal * 0.85, peakVal - 6);
+      let a = peakIdx, b = peakIdx;
+      while (a > k && wArr[a - 1] != null && wArr[a - 1] >= thresh) a--;
+      while (b + 1 < end && wArr[b + 1] != null && wArr[b + 1] >= thresh) b++;
+      const span = b - a >= 18 ? "steady" : a === b ? `${hh(a)}h` : `${hh(a)}–${hh(b)}h`;
+      const val = `${useGust ? "G" : ""}${Math.round(peakVal)} km/h`;
+      rows += `<span class="k">Peak</span><span class="v"><b${peakVal >= 30 ? ' class="hi"' : ""}>${val}</b> · ${span}</span>`;
+    }
+    let totalP = 0, maxP = 0, maxPIdx = -1;
+    for (let i = k; i < end; i++) {
+      const p = h.precip?.[i] || 0;
+      totalP += p;
+      if (p > maxP) { maxP = p; maxPIdx = i; }
+    }
+    const precipVal = totalP >= 0.1
+      ? `<b class="wet">${totalP < 10 ? totalP.toFixed(1) : Math.round(totalP)} mm</b> · ~${hh(maxPIdx)}h`
+      : `<span class="dry">None</span>`;
+    rows += `<span class="k">Precip</span><span class="v">${precipVal}</span>`;
+    return `<div class="sum">${rows}</div>`;
+  }
   function drawBaseCard() {
     const id = $("aoi").value, a = byId[id], T = barT();
     map.getPane("obs").classList.toggle("obs-dim", Math.abs(T - Date.now()) > 3600e3);
@@ -1312,13 +1372,19 @@
     // the model credit sits quietly at the end of the last line, like an attribution
     const src = `<small class="src">GEM</small>`;
     const al = (ALERTS?.areas || []).find((x) => x.id === id)?.alerts || [];
-    const when = new Date(h.t_utc[k]).toLocaleString("en-CA", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
-    const html = `<div class="an"><i></i>${arrow}</div><div class="p" title="ECCC GEM forecast via Open-Meteo, ${esc(when)}">
-      <div class="h"><span>${al.length ? "⚠ " : ""}${esc(a.name)}</span></div>
+    const expanded = $("windbar").hidden;
+    const when = new Date(h.t_utc[k]).toLocaleString("en-CA", {
+      weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: BW.timezone || undefined,
+    }).replace(",", "");
+    const glyph = al.length ? `<span class="ico">⚠</span>` : `<span class="ico tri">▲</span>`;
+    const summary = expanded ? baseSummary(h, k) : "";
+    const showWet = !expanded && wet;
+    const html = `<div class="an"><i></i>${arrow}</div><div class="p" title="ECCC GEM forecast via Open-Meteo, ${esc(when)} · tap for full forecast">
+      <div class="h">${glyph}<span>${esc(a.name)}</span></div>
       <div class="tr"><b>${obsVal(temp, "°")}</b><span class="${rhc}">${obsVal(rh, "%")}</span><small>${esc(when)}</small></div>
-      <div class="wr"><span>${wind}</span>${wet ? "" : src}</div>${wet ? `<div class="pr"><span>${wet}</span>${src}</div>` : ""}</div>`;
+      <div class="wr"><span>${wind}</span>${showWet ? "" : src}</div>${showWet ? `<div class="pr"><span>${wet}</span>${src}</div>` : ""}${summary}</div>`;
     cardMarker = L.marker([a.lat, a.lon], { pane: "basecard", keyboard: false, title: `${a.name}: forecast for ${when}`,
-      icon: L.divIcon({ className: `obs-ic base-card${al.length ? ` alert lvl-${worst(al)}` : ""}${BW.stale ? " stale-fc" : ""}`, html, iconSize: [0, 0], iconAnchor: [0, 0] }) })
+      icon: L.divIcon({ className: `obs-ic base-card${expanded ? " expanded" : ""}${al.length ? ` alert lvl-${worst(al)}` : ""}${BW.stale ? " stale-fc" : ""}`, html, iconSize: [0, 0], iconAnchor: [0, 0] }) })
       .on("click", () => openPanel()).addTo(map);
     declutter();
   }
@@ -1344,7 +1410,6 @@
   $("wind").onchange = $("precip").onchange = $("mslp").onchange = () => { save(); showRdps(); showSnowL(); if (phone.matches) closeSettings(); };
 
   // ---- ☰ Layers: the map layers panel. Wide screens: open by default and remembered; phones: closes after a pick ----
-  const phone = window.matchMedia("(max-width: 700px)");
   const remember = () => {};
   function setSettings(open) {
     if (open) { alertsOpen = false; $("alerts").hidden = true; $("notify").hidden = true; }
@@ -1376,22 +1441,22 @@
   };
   const dangerLayer = () => ["fdr", "fwi"].find((v) => $("layer").querySelector(`option[value="${v}"]`)) || "none";
   const MODES = {
+    now: { label: "Now", title: "Current station readings without forecast overlays",
+      set: () => ({ ...NOW_LAYERS }) },
+    forecast: { label: "Forecast", title: "48 h wind, precipitation and snow, pressure, and station readings",
+      set: () => ({ layer: "none", wind: "particles", precip: "on", mslp: "on", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" }) },
     fire: { label: "Fire danger", title: "CWFIS fire danger today, satellite hotspots and reported fires",
       set: () => ({ layer: dangerLayer(), wind: "off", precip: "off", mslp: "off", obs: "off", smoke: "off", fires: "24", repfires: "on", ltg: "off" }) },
     burn: { label: "Burn day", title: "Wind arrows, stations and precipitation, with the Burn windows tab open", tab: "rx",
       set: () => ({ layer: "none", wind: "arrows", precip: "on", mslp: "off", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" }) },
     smoke: { label: "Smoke", title: "Smoke plume model, hotspots over 48 h and the wind",
       set: () => ({ layer: "none", wind: "particles", precip: "off", mslp: "off", obs: "off", smoke: smokePick(), fires: "48", repfires: "off", ltg: "off" }) },
-    weather: { label: "Weather", title: "Wind, precipitation and snow, pressure, and station readings",
-      set: () => ({ layer: "none", wind: "particles", precip: "on", mslp: "on", obs: "on", smoke: "off", fires: "off", repfires: "off", ltg: "off" }) },
     fires: { label: "Fires", title: "Hotspots over 48 h, reported fires, lightning in the last 24 h and wind arrows",
       set: () => ({ layer: "none", wind: "arrows", precip: "off", mslp: "off", obs: "off", smoke: "off", fires: "48", repfires: "on", ltg: "1440" }) },
   };
   const modeRows = [$("modes"), $("modes-m")].filter(Boolean);
-  // no mode yet (first visit): no chip lit until one is picked
-  let mode = "";
-  try { mode = localStorage.getItem("fwx-mode") || ""; } catch (_) {}
-  if (!MODES[mode] && mode !== "custom") mode = "";
+  let mode = startNow ? "now" : savedMode;
+  if (!MODES[mode] && mode !== "custom") mode = "now";
   function markMode(m) {
     mode = m;
     try { if (m) localStorage.setItem("fwx-mode", m); } catch (_) {}
@@ -1419,6 +1484,8 @@
         if ($("sheet").hidden) openPanel();
         setTimeout(() => document.querySelector(`#sheet .tabs button[data-tab="${M.tab}"]`)?.click(), 0);
       }
+    } else if (phone.matches && (m === "now" || m === "forecast")) {
+      window.fwxSheet?.close();
     }
     if (phone.matches) closeSettings();
   }
@@ -1433,14 +1500,17 @@
   markMode(mode);
 
   // open on the user's area (their base, or the last one they looked at), close in; all of Canada if none yet
-  // with its forecast panel open (opened first, so the zoom keeps the area clear of it)
-  if ($("aoi").value) { openPanel(); showArea(true, true); } else { showCountry(); showArea(false); }
+  // on wide screens open the forecast panel too; on phones leave the map clear until the user taps the hero card
+  if ($("aoi").value) {
+    if (!phone.matches || qs.get("tab")) openPanel();
+    showArea(true, true);
+  } else { showCountry(); showArea(false); }
   showLayer();
   updatePdfLink();
   loadAlerts();
   loadRdpsMeta();
   loadGoes();
   loadSnow();
-  if (linked) { openPanel(); showArea(true); }
+  if (linked) { if (!phone.matches || qs.get("tab")) openPanel(); showArea(true); }
   setTimeout(() => beacon("view"), 1500);
 })();
